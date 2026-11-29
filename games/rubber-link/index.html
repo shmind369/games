@@ -266,8 +266,21 @@ const hook = { state: 'none', x: 0, y: 0, ox: 0, oy: 0, tx: 0, ty: 0, dist: 0, t
 const drag = { active: false, id: null, sx0: 0, sy0: 0, px0: 0, py0: 0, tx: 0, ty: 0 };
 const input = { padX: 0, padY: 0, keyL: false, keyR: false, keyU: false, keyD: false };
 let mode = 'move'; // 'move' | 'anchor'
-const reelAxis = () => Math.max(-1, Math.min(1, input.padY + (input.keyD ? 1 : 0) - (input.keyU ? 1 : 0)));
-const moveAxis = () => Math.max(-1, Math.min(1, input.padX + (input.keyR ? 1 : 0) - (input.keyL ? 1 : 0)));
+const rawY = () => Math.max(-1, Math.min(1, input.padY + (input.keyD ? 1 : 0) - (input.keyU ? 1 : 0)));
+const rawX = () => Math.max(-1, Math.min(1, input.padX + (input.keyR ? 1 : 0) - (input.keyL ? 1 : 0)));
+// Exclusive control while linked in anchor mode: the first direction pushed (left/right = swing,
+// up/down = wire length) is locked until the pad returns to center or the finger is lifted.
+const ctrl = { x: 0, y: 0, lock: null }; // lock: null | 'swing' | 'reel'
+function updateCtrl() {
+  const x = rawX(), y = rawY();
+  if (!(mode === 'anchor' && hook.state === 'attached')) { ctrl.lock = null; ctrl.x = x; ctrl.y = y; return; }
+  if (x === 0 && y === 0) ctrl.lock = null;             // back to center / released: unlock
+  else if (ctrl.lock === null) ctrl.lock = Math.abs(x) >= Math.abs(y) ? 'swing' : 'reel'; // decided once
+  ctrl.x = ctrl.lock === 'swing' ? x : 0;                // the disabled axis is always 0
+  ctrl.y = ctrl.lock === 'reel' ? y : 0;
+}
+const reelAxis = () => ctrl.y;
+const moveAxis = () => ctrl.x;
 let respawn = { ...START };
 let checkpoint = 0;
 let falls = 0;
@@ -487,6 +500,7 @@ function step(dt) {
 }
 
 function update(dt) {
+  updateCtrl();
   if (running && !finished) {
     const simDt = sling.active && !pl.grounded ? dt * P.SLOW : dt;
     if (sling.active) sling.aim = computeAim(...fireDir());
