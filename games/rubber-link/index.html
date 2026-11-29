@@ -24,15 +24,34 @@
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; overflow: hidden; background: var(--sky); color: var(--ink); }
 body { font-family: var(--font-body); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
-canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 
-.hud { position: fixed; pointer-events: none; z-index: 2; }
+/* Screen split: play field on top, control deck below (or at the right in short landscape screens). */
+.app { position: fixed; inset: 0; display: flex; flex-direction: column; }
+.stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+canvas#game { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.deck { flex: 0 0 auto; position: relative; background: var(--ink); border-top: 4px solid var(--rubber); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 14px max(16px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 14px) max(16px, env(safe-area-inset-left, 0px)); touch-action: none; }
+.deck-left { justify-self: start; display: flex; flex-direction: column; gap: 6px; }
+.deck-right { justify-self: end; display: flex; flex-direction: column; gap: 10px; }
+.deck-label { font-size: 10px; font-weight: 700; letter-spacing: 0.14em; color: #9fb4c0; }
+@media (orientation: landscape) and (max-height: 560px) {
+  .app { flex-direction: row; }
+  .deck { border-top: 0; border-left: 4px solid var(--rubber); grid-template-columns: auto auto; grid-template-rows: 1fr auto; align-content: center; padding: calc(env(safe-area-inset-top, 0px) + 12px) max(14px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 12px) 14px; }
+  .deck .pad-wrap { grid-column: 1 / -1; justify-self: center; }
+  .deck-left, .deck-right { justify-self: center; }
+  .deck-right { flex-direction: row; }
+}
+
+.hud { position: absolute; pointer-events: none; z-index: 2; }
 .hud-tl { top: calc(env(safe-area-inset-top, 0px) + 10px); left: calc(env(safe-area-inset-left, 0px) + 12px); }
-.hud-tr { top: calc(env(safe-area-inset-top, 0px) + 10px); right: calc(env(safe-area-inset-right, 0px) + 12px); display: flex; gap: 8px; pointer-events: auto; }
-.hud-bc { bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); left: 50%; transform: translateX(-50%); pointer-events: auto; }
+.hud-tr { top: calc(env(safe-area-inset-top, 0px) + 10px); right: 12px; display: flex; gap: 8px; pointer-events: auto; }
 .hint-wrap { margin-top: 8px; max-width: 60vw; }
 
-.pad { position: relative; width: 128px; height: 128px; border-radius: 50%; border: 3px solid var(--ink); background: rgba(247, 243, 232, 0.72); box-shadow: 0 4px 0 var(--ink); touch-action: none; cursor: pointer; }
+.release { width: 64px; height: 64px; border-radius: 50%; border: 3px solid var(--paper); background: var(--rubber); color: var(--paper); font-family: var(--font-body); font-weight: 700; font-size: 13px; box-shadow: 0 4px 0 #0e161c; touch-action: none; cursor: pointer; padding: 0; }
+.release.off { opacity: 0.3; }
+.release:active { transform: translateY(2px); box-shadow: 0 2px 0 #0e161c; }
+.release:focus-visible { outline: 3px solid var(--yolk); outline-offset: 2px; }
+
+.pad { position: relative; width: 128px; height: 128px; border-radius: 50%; border: 3px solid var(--paper); background: var(--paper); box-shadow: 0 4px 0 #0e161c; touch-action: none; cursor: pointer; }
 .pad::before, .pad::after { content: ""; position: absolute; left: 50%; top: 50%; background: rgba(29, 43, 54, 0.14); transform: translate(-50%, -50%); border-radius: 2px; }
 .pad::before { width: 76%; height: 4px; }
 .pad::after { width: 4px; height: 76%; }
@@ -42,7 +61,6 @@ canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 .pad-arrow.right { right: 9px; top: 50%; transform: translateY(-50%); }
 .pad-knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: var(--yolk); border: 3px solid var(--ink); box-sizing: border-box; pointer-events: none; z-index: 1; }
 .pad.jump .pad-knob { background: var(--rubber); }
-.hud-br { bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); right: calc(env(safe-area-inset-right, 0px) + 12px); display: flex; flex-direction: column; gap: 10px; pointer-events: auto; }
 
 .timer { font-family: var(--font-display); font-size: 26px; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; line-height: 1; color: var(--ink); text-shadow: 0 2px 0 var(--paper); }
 .sub { margin-top: 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: var(--slate); font-variant-numeric: tabular-nums; }
@@ -52,7 +70,7 @@ canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 .btn:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
 .btn:focus-visible, .reel:focus-visible { outline: 3px solid var(--rubber); outline-offset: 2px; }
 
-.reel { width: 64px; height: 64px; border-radius: 50%; border: 3px solid var(--ink); background: var(--paper); color: var(--ink); font-family: var(--font-display); font-size: 15px; line-height: 1.05; box-shadow: 0 4px 0 var(--ink); touch-action: none; cursor: pointer; display: grid; place-items: center; padding: 0; }
+.reel { width: 56px; height: 56px; border-radius: 50%; border: 3px solid var(--paper); background: var(--paper); color: var(--ink); font-family: var(--font-display); font-size: 15px; line-height: 1.05; box-shadow: 0 4px 0 #0e161c; touch-action: none; cursor: pointer; display: grid; place-items: center; padding: 0; }
 .reel small { display: block; font-family: var(--font-body); font-size: 10px; font-weight: 700; letter-spacing: 0.05em; }
 .reel.on { background: var(--yolk); transform: translateY(2px); box-shadow: 0 2px 0 var(--ink); }
 .reel.off { opacity: 0.35; }
@@ -83,28 +101,36 @@ canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 </style>
 </head><!--wrap-->
 <body><!--wrap-->
-<canvas id="game" aria-label="RUBBER LINK プレイ画面"></canvas>
-
-<div class="hud hud-tl">
-  <div class="timer" id="timer">0:00.00</div>
-  <div class="sub" id="sub">CHECK 0/4 · 落下 0</div>
-  <div class="hint-wrap"><div class="hint" id="hint">壁や天井をタップしてアンカー発射</div></div>
-</div>
-<div class="hud hud-tr">
-  <button class="btn" id="btnRetry" type="button">リトライ</button>
-  <button class="btn" id="btnTune" type="button">調整</button>
-</div>
-<div class="hud hud-bc">
-  <div class="pad" id="pad" role="group" aria-label="移動パッド(上でジャンプ)">
-    <span class="pad-arrow up">▲<br>JUMP</span>
-    <span class="pad-arrow left">◀</span>
-    <span class="pad-arrow right">▶</span>
-    <div class="pad-knob" id="padKnob"></div>
+<div class="app">
+  <div class="stage" id="stage">
+    <canvas id="game" aria-label="RUBBER LINK プレイ画面"></canvas>
+    <div class="hud hud-tl">
+      <div class="timer" id="timer">0:00.00</div>
+      <div class="sub" id="sub">CHECK 0/4 · 落下 0</div>
+      <div class="hint-wrap"><div class="hint" id="hint">自機を引いて離すとアンカー発射</div></div>
+    </div>
+    <div class="hud hud-tr">
+      <button class="btn" id="btnRetry" type="button">リトライ</button>
+      <button class="btn" id="btnTune" type="button">調整</button>
+    </div>
   </div>
-</div>
-<div class="hud hud-br">
-  <button class="reel off" id="reelIn" type="button" aria-label="ゴムを縮める">▲<small>縮める</small></button>
-  <button class="reel off" id="reelOut" type="button" aria-label="ゴムを伸ばす">▼<small>伸ばす</small></button>
+  <div class="deck" id="deck">
+    <div class="deck-left">
+      <button class="release off" id="btnRelease" type="button" aria-label="アンカー解除">解除</button>
+    </div>
+    <div class="pad-wrap">
+      <div class="pad" id="pad" role="group" aria-label="移動パッド(上でジャンプ)">
+        <span class="pad-arrow up">▲<br>JUMP</span>
+        <span class="pad-arrow left">◀</span>
+        <span class="pad-arrow right">▶</span>
+        <div class="pad-knob" id="padKnob"></div>
+      </div>
+    </div>
+    <div class="deck-right">
+      <button class="reel off" id="reelIn" type="button" aria-label="ゴムを縮める">▲<small>縮める</small></button>
+      <button class="reel off" id="reelOut" type="button" aria-label="ゴムを伸ばす">▼<small>伸ばす</small></button>
+    </div>
+  </div>
 </div>
 
 <div class="sheet" id="startSheet">
@@ -112,13 +138,13 @@ canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
     <h1 class="logo">RUBBER<br><span class="band">LINK</span></h1>
     <p class="tag">ひっぱる・のびる・はねかえる</p>
     <ul class="howto">
-      <li><b>パッド</b><span>画面下中央のパッドを左右に倒して歩く。<strong>上に弾く</strong>とジャンプ。ぶら下がり中に左右へ倒すと振り子をこげる。</span></li>
-      <li><b>タップ</b><span>タップした方向へアンカーを発射。ブロックに当たると<strong>ゴム紐</strong>でつながる。</span></li>
-      <li><b>ドラッグ</b><span>つながっている間、画面をドラッグして四角を引っ張る。離すとゴムの反動で飛び出す。</span></li>
-      <li><b>タップ</b><span>つながっている間にもう一度タップするとアンカー解除。</span></li>
+      <li><b>スリング</b><span><strong>自機に触れて引き、離す</strong>と、引いた方向と反対へアンカーを発射。ブロックに刺さると<strong>ゴム紐</strong>でつながる。照準中は時間がゆっくりになる。</span></li>
+      <li><b>ドラッグ</b><span>つながっている間、自機以外の場所をドラッグすると四角を引っ張れる。離すとゴムの反動で飛び出す。</span></li>
+      <li><b>タップ</b><span>つながっている間に自機以外をタップ(または「解除」)でアンカー解除。</span></li>
+      <li><b>パッド</b><span>下の操作エリアのパッドを左右に倒して歩く。<strong>上に弾く</strong>とジャンプ。ぶら下がり中に左右へ倒すと振り子をこげる。</span></li>
       <li><b>▲ ▼</b><span>長押しでゴムを縮める・伸ばす。縮めて振り子を加速しよう。</span></li>
     </ul>
-    <p class="pc">斜線入りの金属ブロックにはアンカーが刺さりません。右上の旗がゴール。<br>PC: A・D(←→)で移動、W(↑)でジャンプ、クリック/ドラッグ、Z・X で伸縮、Space で解除、R でリトライ。</p>
+    <p class="pc">斜線入りの金属ブロックにはアンカーが刺さりません。右上の旗がゴール。<br>PC: A・D(←→)で移動、W(↑)でジャンプ、自機をドラッグして離すと発射、Z・X で伸縮、Space で解除、R でリトライ。</p>
     <button class="btn primary" id="btnStart" type="button">はじめる</button>
   </div>
 </div>
@@ -161,7 +187,8 @@ const DEFAULTS = {
   BOUNCE: 0.22, // 壁の反発
   MOVE: 280,    // 歩く速さ
   JUMP: 640,    // ジャンプ初速
-  SWING: 520    // ぶら下がり中のこぐ力 / 空中制御
+  SWING: 520,   // ぶら下がり中のこぐ力 / 空中制御
+  SLOW: 0.35    // スリング照準中の時間の速さ(空中のみ)
 };
 const TUNE_SPEC = [
   ['G', '重力', 600, 3000, 10],
@@ -175,7 +202,8 @@ const TUNE_SPEC = [
   ['BOUNCE', '壁の反発', 0, 0.9, 0.01],
   ['MOVE', '歩く速さ', 100, 600, 5],
   ['JUMP', 'ジャンプ力', 300, 1100, 10],
-  ['SWING', '振り子のこぐ力 / 空中制御', 0, 1500, 10]
+  ['SWING', '振り子のこぐ力 / 空中制御', 0, 1500, 10],
+  ['SLOW', '照準中のスロー(1=なし)', 0.1, 1, 0.05]
 ];
 const COYOTE = 0.1, JUMP_BUFFER = 0.12;
 const P = { ...DEFAULTS };
@@ -229,6 +257,8 @@ let finished = false;
 let particles = [];
 let shake = 0;
 let marker = null;
+const sling = { active: false, id: null, sx0: 0, sy0: 0, pullX: 0, pullY: 0, aim: null };
+const SLING_MIN = 18, SLING_MAX = 90;
 const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------- Canvas ----------
@@ -236,15 +266,18 @@ const cv = document.getElementById('game');
 const ctx = cv.getContext('2d');
 let VW = 0, VH = 0, DPR = 1, scale = 1;
 const cam = { x: START.x, y: START.y - 200 };
+const stageEl = document.getElementById('stage');
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2.5);
-  VW = window.innerWidth; VH = window.innerHeight;
+  VW = Math.max(1, stageEl.clientWidth); VH = Math.max(1, stageEl.clientHeight);
   cv.width = Math.round(VW * DPR); cv.height = Math.round(VH * DPR);
-  scale = Math.min(VW / 440, VH / 620);
+  scale = Math.min(VW / 440, VH / 560);
 }
 window.addEventListener('resize', resize);
+if (window.ResizeObserver) new ResizeObserver(resize).observe(stageEl);
 resize();
-const toWorld = (sx, sy) => ({ x: (sx - VW / 2) / scale + cam.x, y: (sy - VH / 2) / scale + cam.y });
+const localXY = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+const toScreen = (wx, wy) => ({ x: (wx - cam.x) * scale + VW / 2, y: (wy - cam.y) * scale + VH / 2 });
 
 // ---------- Geometry ----------
 function rayBox(ox, oy, dx, dy, b) {
@@ -266,22 +299,21 @@ function raycast(ox, oy, dx, dy, range) {
 }
 
 // ---------- Actions ----------
-function fireHook(wx, wy) {
-  let dx = wx - pl.x, dy = wy - pl.y;
-  const len = Math.hypot(dx, dy);
-  if (len < 4) return;
-  dx /= len; dy /= len;
-  // aim assist: try the exact direction, then fan out a little
+// direction (dx, dy) -> where the anchor would go, with a small aim assist fan
+function computeAim(dx, dy) {
   const base = Math.atan2(dy, dx);
   let chosen = null;
-  for (const deg of [0, 4, -4, 8, -8, 12, -12, 17, -17]) {
+  for (const deg of [0, 3, -3, 6, -6, 9, -9]) {
     const a = base + deg * Math.PI / 180;
     const ux = Math.cos(a), uy = Math.sin(a);
     const hit = raycast(pl.x, pl.y, ux, uy, P.RANGE);
-    if (hit && !hit.b.metal) { chosen = { ux, uy, hit }; break; }
-    if (deg === 0) chosen = { ux, uy, hit };
+    if (hit && !hit.b.metal) { chosen = { ux, uy, hit, ok: true }; break; }
+    if (deg === 0) chosen = { ux, uy, hit, ok: false };
   }
-  const { ux, uy, hit } = chosen;
+  return chosen;
+}
+function fireHook(aim) {
+  const { ux, uy, hit } = aim;
   hook.state = 'flying';
   hook.ox = pl.x; hook.oy = pl.y;
   hook.dist = hit ? hit.t : P.RANGE;
@@ -290,7 +322,7 @@ function fireHook(wx, wy) {
   hook.miss = !hit;
   hook.t = 0;
   hook.x = pl.x; hook.y = pl.y;
-  marker = { x: wx, y: wy, life: 0.35 };
+  pl.squash = 0.25;
 }
 function attach() {
   hook.state = 'attached';
@@ -311,6 +343,7 @@ function burst(x, y, n, color, sp) {
   }
 }
 function doRespawn() {
+  sling.active = false; sling.id = null;
   pl.x = respawn.x; pl.y = respawn.y; pl.vx = 0; pl.vy = 0; pl.angle = 0;
   hook.state = 'none'; drag.active = false;
 }
@@ -440,7 +473,9 @@ function step(dt) {
 
 function update(dt) {
   if (running && !finished) {
-    let acc = dt;
+    const simDt = sling.active && !pl.grounded ? dt * P.SLOW : dt;
+    if (sling.active) sling.aim = computeAim(-sling.pullX, -sling.pullY);
+    let acc = simDt;
     while (acc > 1e-6) { const h = Math.min(STEP, acc); step(h); acc -= h; }
     elapsed += dt;
 
@@ -484,7 +519,7 @@ function update(dt) {
   let ty = pl.y + Math.max(-140, Math.min(140, pl.vy * look)) - viewH * 0.08;
   if (viewW >= WORLD.w + 120) tx = WORLD.w / 2;
   else tx = Math.max(viewW / 2 - 60, Math.min(WORLD.w + 60 - viewW / 2, tx));
-  ty = Math.max(WORLD.top + 60 + viewH / 2 - 60, Math.min(2500 + 175 / scale - viewH / 2, ty));
+  ty = Math.max(WORLD.top + 60 + viewH / 2 - 60, Math.min(WORLD.floor - viewH / 2, ty));
   const kc = 1 - Math.exp(-6 * dt);
   cam.x += (tx - cam.x) * kc; cam.y += (ty - cam.y) * kc;
 
@@ -602,6 +637,35 @@ function drawDragGuide() {
   ctx.beginPath(); ctx.arc(drag.tx, drag.ty, 10, 0, Math.PI * 2); ctx.stroke();
   ctx.restore();
 }
+function drawSling() {
+  if (!sling.active) return;
+  const len = Math.hypot(sling.pullX, sling.pullY);
+  const k = Math.min(len, SLING_MAX) / (len || 1) / scale;
+  const hx = pl.x + sling.pullX * k, hy = pl.y + sling.pullY * k;
+  // pulled band behind the square
+  ctx.strokeStyle = COL.rubber; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(pl.x, pl.y); ctx.lineTo(hx, hy); ctx.stroke();
+  ctx.fillStyle = COL.paper; ctx.strokeStyle = COL.ink; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(hx, hy, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  if (len < SLING_MIN || !sling.aim) return;
+  const a = sling.aim;
+  const dist = a.hit ? a.hit.t : P.RANGE;
+  const ex = pl.x + a.ux * dist, ey = pl.y + a.uy * dist;
+  ctx.save();
+  ctx.setLineDash([2, 9]); ctx.lineCap = 'round';
+  ctx.strokeStyle = a.ok ? COL.ink : 'rgba(29,43,54,0.4)'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(pl.x + a.ux * 20, pl.y + a.uy * 20); ctx.lineTo(ex, ey); ctx.stroke();
+  ctx.restore();
+  if (a.ok) {
+    ctx.strokeStyle = COL.rubber; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(ex, ey, 11, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = COL.yolk; ctx.strokeStyle = COL.ink; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(ex, ey, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  } else {
+    ctx.strokeStyle = COL.ink; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(ex - 7, ey - 7); ctx.lineTo(ex + 7, ey + 7); ctx.moveTo(ex + 7, ey - 7); ctx.lineTo(ex - 7, ey + 7); ctx.stroke();
+  }
+}
 function drawRange() {
   if (hook.state !== 'none') return;
   ctx.save();
@@ -657,6 +721,7 @@ function render() {
 
   drawDragGuide();
   drawRope();
+  drawSling();
   drawPlayer();
 
   for (const p of particles) {
@@ -676,19 +741,22 @@ function render() {
 
 // ---------- HUD ----------
 const $ = id => document.getElementById(id);
-const timerEl = $('timer'), subEl = $('sub'), hintEl = $('hint'), reelInEl = $('reelIn'), reelOutEl = $('reelOut');
+const timerEl = $('timer'), subEl = $('sub'), hintEl = $('hint'), reelInEl = $('reelIn'), reelOutEl = $('reelOut'), releaseEl = $('btnRelease');
 const fmt = t => { const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(2).padStart(5, '0')}`; };
 let lastHint = '';
 function updateHud() {
   timerEl.textContent = fmt(elapsed);
   subEl.textContent = `CHECK ${checkpoint}/${CHECKS.length} · 落下 ${falls}`;
   const attached = hook.state === 'attached';
-  const hint = drag.active ? '指を離すとゴムの反動で飛び出す'
-    : attached ? 'ドラッグで引っ張る / タップで解除'
-    : 'ブロックをタップしてアンカー発射';
+  const pulled = sling.active && Math.hypot(sling.pullX, sling.pullY) >= SLING_MIN;
+  const hint = sling.active ? (!pulled ? '引っ張って向きを決める(戻すとキャンセル)' : sling.aim && sling.aim.ok ? '離すとアンカー発射' : 'その方向は刺さらない')
+    : drag.active ? '指を離すとゴムの反動で飛び出す'
+    : attached ? '空き場所をドラッグで引っ張る / タップで解除'
+    : '自機を引いて離すとアンカー発射';
   if (hint !== lastHint) { hintEl.textContent = hint; lastHint = hint; }
   reelInEl.classList.toggle('off', !attached);
   reelOutEl.classList.toggle('off', !attached);
+  releaseEl.classList.toggle('off', !attached);
   reelInEl.classList.toggle('on', attached && input.reelIn);
   reelOutEl.classList.toggle('on', attached && input.reelOut);
 }
@@ -707,43 +775,64 @@ function finish() {
 // ---------- Input ----------
 const pointers = new Map();
 const TAP_MOVE = 10;
+function onPlayer(lx, ly) {
+  const sp = toScreen(pl.x, pl.y);
+  return Math.hypot(lx - sp.x, ly - sp.y) < Math.max(46, HALF * scale + 30);
+}
 cv.addEventListener('pointerdown', e => {
   if (!running || finished) return;
   e.preventDefault();
   try { cv.setPointerCapture(e.pointerId); } catch (_) {}
-  const w = toWorld(e.clientX, e.clientY);
-  if (hook.state === 'attached' && !drag.active && drag.id === null) {
-    // primary pointer: may become a drag, or a tap (= detach)
-    drag.id = e.pointerId; drag.sx0 = e.clientX; drag.sy0 = e.clientY;
+  const { x: lx, y: ly } = localXY(e);
+  if (!sling.active && !drag.active && onPlayer(lx, ly)) {
+    // slingshot: pull back from the square and release to fire the anchor the other way
+    sling.active = true; sling.id = e.pointerId;
+    sling.sx0 = lx; sling.sy0 = ly; sling.pullX = 0; sling.pullY = 0; sling.aim = null;
+    pointers.set(e.pointerId, { mode: 'sling' });
+  } else if (hook.state === 'attached' && !drag.active && drag.id === null && !sling.active) {
+    // may become a rubber drag, or a tap (= detach)
+    drag.id = e.pointerId; drag.sx0 = lx; drag.sy0 = ly;
     pointers.set(e.pointerId, { mode: 'pending' });
   } else if (hook.state === 'attached') {
-    // second finger while dragging: detach
     pointers.set(e.pointerId, { mode: 'tapDetach' });
   } else {
-    fireHook(w.x, w.y);
-    pointers.set(e.pointerId, { mode: 'fired' });
+    pointers.set(e.pointerId, { mode: 'none' });
   }
 });
 cv.addEventListener('pointermove', e => {
   const p = pointers.get(e.pointerId);
   if (!p) return;
+  const { x: lx, y: ly } = localXY(e);
+  if (p.mode === 'sling') {
+    sling.pullX = lx - sling.sx0; sling.pullY = ly - sling.sy0;
+    return;
+  }
   if (p.mode === 'pending' && hook.state === 'attached') {
-    if (Math.hypot(e.clientX - drag.sx0, e.clientY - drag.sy0) > TAP_MOVE) {
+    if (Math.hypot(lx - drag.sx0, ly - drag.sy0) > TAP_MOVE) {
       p.mode = 'drag';
       drag.active = true;
       drag.px0 = pl.x; drag.py0 = pl.y;
-      drag.sx0 = e.clientX; drag.sy0 = e.clientY;
+      drag.sx0 = lx; drag.sy0 = ly;
     }
   }
   if (p.mode === 'drag' && drag.active) {
-    drag.tx = drag.px0 + (e.clientX - drag.sx0) / scale;
-    drag.ty = drag.py0 + (e.clientY - drag.sy0) / scale;
+    drag.tx = drag.px0 + (lx - drag.sx0) / scale;
+    drag.ty = drag.py0 + (ly - drag.sy0) / scale;
   }
 });
 function endPointer(e, cancelled) {
   const p = pointers.get(e.pointerId);
   if (!p) return;
   pointers.delete(e.pointerId);
+  if (p.mode === 'sling') {
+    const pulled = Math.hypot(sling.pullX, sling.pullY) >= SLING_MIN;
+    if (!cancelled && pulled && running && !finished) {
+      const aim = computeAim(-sling.pullX, -sling.pullY);
+      fireHook(aim);
+    }
+    sling.active = false; sling.id = null; sling.aim = null;
+    return;
+  }
   if (e.pointerId === drag.id) drag.id = null;
   if (p.mode === 'drag') { drag.active = false; }
   else if (!cancelled && (p.mode === 'pending' || p.mode === 'tapDetach') && hook.state === 'attached') detach();
@@ -763,6 +852,7 @@ function bindHold(el, key) {
 }
 bindHold(reelInEl, 'reelIn');
 bindHold(reelOutEl, 'reelOut');
+releaseEl.addEventListener('pointerdown', e => { e.preventDefault(); if (running && !finished) detach(); });
 
 window.addEventListener('keydown', e => {
   if (e.repeat && (e.code === 'Space' || e.code === 'KeyR')) return;
@@ -818,7 +908,7 @@ padEl.addEventListener('pointercancel', padEnd);
 padEl.addEventListener('lostpointercapture', padEnd);
 padEl.addEventListener('contextmenu', e => e.preventDefault());
 
-window.addEventListener('blur', () => { padEnd(); input.keyL = input.keyR = false; input.reelIn = input.reelOut = false; drag.active = false; drag.id = null; pointers.clear(); });
+window.addEventListener('blur', () => { padEnd(); input.keyL = input.keyR = false; input.reelIn = input.reelOut = false; drag.active = false; drag.id = null; pointers.clear(); sling.active = false; sling.id = null; });
 
 // ---------- Sheets ----------
 $('btnStart').addEventListener('click', () => { $('startSheet').hidden = true; running = true; });
