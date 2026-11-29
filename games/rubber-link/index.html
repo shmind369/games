@@ -56,11 +56,23 @@ canvas#game { position: absolute; inset: 0; width: 100%; height: 100%; display: 
 .pad::before { width: 76%; height: 4px; }
 .pad::after { width: 4px; height: 76%; }
 .pad-arrow { position: absolute; font-family: var(--font-display); font-size: 13px; line-height: 1; color: var(--slate); pointer-events: none; }
-.pad-arrow.up { top: 7px; left: 50%; transform: translateX(-50%); color: var(--rubber); font-size: 11px; text-align: center; }
+.pad-arrow.up { top: 7px; left: 50%; transform: translateX(-50%); font-size: 11px; text-align: center; }
 .pad-arrow.left { left: 9px; top: 50%; transform: translateY(-50%); }
 .pad-arrow.right { right: 9px; top: 50%; transform: translateY(-50%); }
 .pad-knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: var(--yolk); border: 3px solid var(--ink); box-sizing: border-box; pointer-events: none; z-index: 1; }
-.pad.jump .pad-knob { background: var(--rubber); }
+.pad-knob { display: grid; place-items: center; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; color: var(--ink); transition: background-color 0.15s; }
+.pad.anchor { border-color: var(--rubber); }
+.pad.anchor .pad-knob { background: var(--rubber); color: var(--paper); }
+.pad.pressed .pad-knob { box-shadow: 0 0 0 4px rgba(244, 182, 44, 0.45); }
+.pad-arrow.down { bottom: 7px; left: 50%; transform: translateX(-50%); font-size: 11px; text-align: center; }
+.pad .anc { display: none; }
+.pad.anchor .anc { display: block; }
+.pad.anchor .mov { display: none; }
+.pad-arrow small { display: block; font-family: var(--font-body); font-size: 9px; font-weight: 700; color: var(--slate); }
+.mode { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.mode-name { font-family: var(--font-display); font-size: 18px; line-height: 1; color: var(--paper); }
+.mode-name.anchor { color: var(--rubber); }
+.mode-desc { font-size: 10px; font-weight: 700; line-height: 1.5; color: #9fb4c0; text-align: right; max-width: 96px; }
 
 .timer { font-family: var(--font-display); font-size: 26px; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; line-height: 1; color: var(--ink); text-shadow: 0 2px 0 var(--paper); }
 .sub { margin-top: 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: var(--slate); font-variant-numeric: tabular-nums; }
@@ -68,12 +80,9 @@ canvas#game { position: absolute; inset: 0; width: 100%; height: 100%; display: 
 
 .btn { font-family: var(--font-body); font-weight: 700; font-size: 13px; color: var(--ink); background: var(--paper); border: 2px solid var(--ink); border-radius: 6px; padding: 7px 11px; box-shadow: 0 3px 0 var(--ink); touch-action: manipulation; cursor: pointer; }
 .btn:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
-.btn:focus-visible, .reel:focus-visible { outline: 3px solid var(--rubber); outline-offset: 2px; }
+.btn:focus-visible { outline: 3px solid var(--rubber); outline-offset: 2px; }
 
-.reel { width: 56px; height: 56px; border-radius: 50%; border: 3px solid var(--paper); background: var(--paper); color: var(--ink); font-family: var(--font-display); font-size: 15px; line-height: 1.05; box-shadow: 0 4px 0 #0e161c; touch-action: none; cursor: pointer; display: grid; place-items: center; padding: 0; }
-.reel small { display: block; font-family: var(--font-body); font-size: 10px; font-weight: 700; letter-spacing: 0.05em; }
-.reel.on { background: var(--yolk); transform: translateY(2px); box-shadow: 0 2px 0 var(--ink); }
-.reel.off { opacity: 0.35; }
+
 
 .sheet { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; background: rgba(29, 43, 54, 0.55); padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
 .card { background: var(--paper); color: var(--ink); border: 3px solid var(--ink); border-radius: 10px; box-shadow: 0 6px 0 var(--ink); padding: 22px 20px 20px; width: min(420px, 100%); max-height: 100%; overflow-y: auto; box-sizing: border-box; }
@@ -97,7 +106,7 @@ canvas#game { position: absolute; inset: 0; width: 100%; height: 100%; display: 
 .tune .actions { display: flex; gap: 8px; margin-top: 6px; }
 .tune .actions .btn { flex: 1; }
 
-@media (prefers-reduced-motion: reduce) { .btn:active, .reel.on { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .btn:active { transform: none; } .pad-knob { transition: none; } }
 </style>
 </head><!--wrap-->
 <body><!--wrap-->
@@ -120,15 +129,19 @@ canvas#game { position: absolute; inset: 0; width: 100%; height: 100%; display: 
     </div>
     <div class="pad-wrap">
       <div class="pad" id="pad" role="group" aria-label="移動パッド(上でジャンプ)">
-        <span class="pad-arrow up">▲<br>JUMP</span>
+        <span class="pad-arrow up anc">▲<small>伸ばす</small></span>
+        <span class="pad-arrow down anc"><small>縮める</small>▼</span>
         <span class="pad-arrow left">◀</span>
         <span class="pad-arrow right">▶</span>
-        <div class="pad-knob" id="padKnob"></div>
+        <div class="pad-knob" id="padKnob"><span class="mov">移動</span><span class="anc">発射</span></div>
       </div>
     </div>
     <div class="deck-right">
-      <button class="reel off" id="reelIn" type="button" aria-label="ゴムを縮める">▲<small>縮める</small></button>
-      <button class="reel off" id="reelOut" type="button" aria-label="ゴムを伸ばす">▼<small>伸ばす</small></button>
+      <div class="mode" aria-live="polite">
+        <span class="deck-label">MODE</span>
+        <span class="mode-name" id="modeName">移動</span>
+        <span class="mode-desc" id="modeDesc">◀▶ 歩く<br>中央タップで発射モード</span>
+      </div>
     </div>
   </div>
 </div>
@@ -138,13 +151,15 @@ canvas#game { position: absolute; inset: 0; width: 100%; height: 100%; display: 
     <h1 class="logo">RUBBER<br><span class="band">LINK</span></h1>
     <p class="tag">ひっぱる・のびる・はねかえる</p>
     <ul class="howto">
-      <li><b>スリング</b><span><strong>自機に触れて引き、離す</strong>と、引いた方向と反対へアンカーを発射。ブロックに刺さると<strong>ゴム紐</strong>でつながる。照準中は時間がゆっくりになる。</span></li>
+      <li><b>モード</b><span>パッドの<strong>真ん中をタップ</strong>で「移動モード」と「アンカー発射モード」を切り替え。</span></li>
+      <li><b>移動</b><span>移動モードでパッドを左右に倒して歩く。</span></li>
+      <li><b>スリング</b><span>発射モードで<strong>自機に触れて引き、離す</strong>と、引いた方向と反対へアンカーを発射。ブロックに刺さると<strong>ゴム紐</strong>でつながる。照準中は時間がゆっくりになる。</span></li>
       <li><b>ドラッグ</b><span>つながっている間、自機以外の場所をドラッグすると四角を引っ張れる。離すとゴムの反動で飛び出す。</span></li>
       <li><b>タップ</b><span>つながっている間に自機以外をタップ(または「解除」)でアンカー解除。</span></li>
-      <li><b>パッド</b><span>下の操作エリアのパッドを左右に倒して歩く。<strong>上に弾く</strong>とジャンプ。ぶら下がり中に左右へ倒すと振り子をこげる。</span></li>
-      <li><b>▲ ▼</b><span>長押しでゴムを縮める・伸ばす。縮めて振り子を加速しよう。</span></li>
+      <li><b>伸縮</b><span>発射モードでパッドを上に倒すとゴムが伸び、下に倒すと縮む。</span></li>
+      <li><b>振る</b><span>発射モードでパッドを左右に倒すと体を振る。揺れに合わせてタイミングよく振ると、ブランコのように振り幅が大きくなる。</span></li>
     </ul>
-    <p class="pc">斜線入りの金属ブロックにはアンカーが刺さりません。右上の旗がゴール。<br>PC: A・D(←→)で移動、W(↑)でジャンプ、自機をドラッグして離すと発射、Z・X で伸縮、Space で解除、R でリトライ。</p>
+    <p class="pc">斜線入りの金属ブロックにはアンカーが刺さりません。右上の旗がゴール。<br>PC: E でモード切替、A・D(←→)で移動/体を振る、W・S(↑↓)で伸ばす/縮める、自機をドラッグして離すと発射、Space で解除、R でリトライ。</p>
     <button class="btn primary" id="btnStart" type="button">はじめる</button>
   </div>
 </div>
@@ -186,7 +201,6 @@ const DEFAULTS = {
   AIR: 0.06,    // 空気抵抗
   BOUNCE: 0.22, // 壁の反発
   MOVE: 280,    // 歩く速さ
-  JUMP: 640,    // ジャンプ初速
   SWING: 520,   // ぶら下がり中のこぐ力 / 空中制御
   SLOW: 0.35    // スリング照準中の時間の速さ(空中のみ)
 };
@@ -201,11 +215,10 @@ const TUNE_SPEC = [
   ['AIR', '空気抵抗', 0, 1, 0.01],
   ['BOUNCE', '壁の反発', 0, 0.9, 0.01],
   ['MOVE', '歩く速さ', 100, 600, 5],
-  ['JUMP', 'ジャンプ力', 300, 1100, 10],
-  ['SWING', '振り子のこぐ力 / 空中制御', 0, 1500, 10],
+  ['SWING', '体を振る力 / 空中制御', 0, 1500, 10],
   ['SLOW', '照準中のスロー(1=なし)', 0.1, 1, 0.05]
 ];
-const COYOTE = 0.1, JUMP_BUFFER = 0.12;
+
 const P = { ...DEFAULTS };
 const HALF = 14;
 const MIN_LEN = 22;
@@ -245,8 +258,9 @@ const GOAL = { x: 1330, y: 200 };
 const pl = { x: START.x, y: START.y, vx: 0, vy: 0, grounded: false, angle: 0, squash: 0, lookX: 1, lookY: 0 };
 const hook = { state: 'none', x: 0, y: 0, ox: 0, oy: 0, tx: 0, ty: 0, dist: 0, t: 0, rest: 0, hitMetal: false };
 const drag = { active: false, id: null, sx0: 0, sy0: 0, px0: 0, py0: 0, tx: 0, ty: 0 };
-const input = { reelIn: false, reelOut: false, padX: 0, keyL: false, keyR: false, jumpBuf: 0 };
-let coyote = 0;
+const input = { padX: 0, padY: 0, keyL: false, keyR: false, keyU: false, keyD: false };
+let mode = 'move'; // 'move' | 'anchor'
+const reelAxis = () => Math.max(-1, Math.min(1, input.padY + (input.keyD ? 1 : 0) - (input.keyU ? 1 : 0)));
 const moveAxis = () => Math.max(-1, Math.min(1, input.padX + (input.keyR ? 1 : 0) - (input.keyL ? 1 : 0)));
 let respawn = { ...START };
 let checkpoint = 0;
@@ -378,8 +392,11 @@ function step(dt) {
       const f = Math.max(0, P.K * stretch + P.C * stretchRate);
       ax += nx * f; ay += ny * f;
     }
-    if (input.reelIn) hook.rest = Math.max(MIN_LEN, hook.rest - REEL_SPEED * dt);
-    if (input.reelOut) hook.rest = Math.min(P.RANGE * 1.25, hook.rest + REEL_SPEED * dt);
+    if (mode === 'anchor') {
+      // pad up = extend, pad down = shorten
+      const r = reelAxis();
+      if (r) hook.rest = Math.max(MIN_LEN, Math.min(P.RANGE * 1.25, hook.rest - r * REEL_SPEED * dt));
+    }
 
     if (drag.active) {
       let tx = drag.tx, ty = drag.ty;
@@ -394,31 +411,23 @@ function step(dt) {
   }
   ax -= pl.vx * P.AIR; ay -= pl.vy * P.AIR;
 
-  // pad movement
+  // pad: move mode = walk / air control, anchor mode = swing the body
   const mx = moveAxis();
   const onGround = pl.grounded;
-  if (onGround && mx !== 0) {
-    const target = mx * P.MOVE;
-    ax += Math.max(-3200, Math.min(3200, (target - pl.vx) * 16));
-  } else if (!onGround && mx !== 0) {
-    if (hook.state === 'attached') {
-      // pump the swing: push sideways, mostly perpendicular to the rope
-      const dx = hook.x - pl.x, dy = hook.y - pl.y, d = Math.hypot(dx, dy) || 1;
-      const tx = -dy / d, ty = dx / d; // tangent
-      const s = Math.sign(tx) || 1;
-      ax += tx * s * mx * P.SWING; ay += ty * s * mx * P.SWING;
+  if (mx !== 0) {
+    if (mode === 'anchor') {
+      if (hook.state === 'attached') {
+        // push along the tangent of the rope; pushing with the swing pumps it higher
+        const dx = hook.x - pl.x, dy = hook.y - pl.y, d = Math.hypot(dx, dy) || 1;
+        const tx = -dy / d, ty = dx / d;
+        const s = Math.sign(tx) || 1;
+        ax += tx * s * mx * P.SWING; ay += ty * s * mx * P.SWING;
+      }
+    } else if (onGround) {
+      const target = mx * P.MOVE;
+      ax += Math.max(-3200, Math.min(3200, (target - pl.vx) * 16));
     } else if (pl.vx * mx < P.MOVE) {
-      ax += mx * P.SWING * 0.8;
-    }
-  }
-  if (onGround) coyote = COYOTE; else coyote -= dt;
-  if (input.jumpBuf > 0) {
-    input.jumpBuf -= dt;
-    if (coyote > 0) {
-      pl.vy = -P.JUMP; pl.grounded = false;
-      coyote = 0; input.jumpBuf = 0;
-      pl.squash = 0.35;
-      burst(pl.x, pl.y + HALF, 6, '#34505f', 140);
+      ax += mx * P.SWING * 0.6;
     }
   }
 
@@ -447,7 +456,7 @@ function step(dt) {
     else { const t = pl.y + HALF - b.y, u = b.y + b.h - (pl.y - HALF); if (t < u) { pl.y -= t; pl.grounded = true; } else pl.y += u; }
     pl.vy = s > 260 ? -pl.vy * P.BOUNCE : 0;
   }
-  if (pl.grounded && moveAxis() === 0) pl.vx *= Math.exp(-9 * dt);
+  if (pl.grounded && (moveAxis() === 0 || mode === 'anchor')) pl.vx *= Math.exp(-9 * dt);
 
   // hook flight
   if (hook.state === 'flying') {
@@ -493,7 +502,7 @@ function update(dt) {
   // visual state
   let targetAngle;
   if (hook.state === 'attached' && !pl.grounded) {
-    targetAngle = Math.atan2(hook.y - pl.y, hook.x - pl.x) + Math.PI / 2;
+    targetAngle = Math.atan2(hook.y - pl.y, hook.x - pl.x) + Math.PI / 2 + (mode === 'anchor' ? moveAxis() * 0.45 : 0);
   } else if (pl.grounded) {
     targetAngle = Math.round(pl.angle / (Math.PI / 2)) * (Math.PI / 2);
   } else {
@@ -741,7 +750,7 @@ function render() {
 
 // ---------- HUD ----------
 const $ = id => document.getElementById(id);
-const timerEl = $('timer'), subEl = $('sub'), hintEl = $('hint'), reelInEl = $('reelIn'), reelOutEl = $('reelOut'), releaseEl = $('btnRelease');
+const timerEl = $('timer'), subEl = $('sub'), hintEl = $('hint'), releaseEl = $('btnRelease');
 const fmt = t => { const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(2).padStart(5, '0')}`; };
 let lastHint = '';
 function updateHud() {
@@ -751,14 +760,11 @@ function updateHud() {
   const pulled = sling.active && Math.hypot(sling.pullX, sling.pullY) >= SLING_MIN;
   const hint = sling.active ? (!pulled ? '引っ張って向きを決める(戻すとキャンセル)' : sling.aim && sling.aim.ok ? '離すとアンカー発射' : 'その方向は刺さらない')
     : drag.active ? '指を離すとゴムの反動で飛び出す'
-    : attached ? '空き場所をドラッグで引っ張る / タップで解除'
+    : mode === 'move' ? (attached ? 'パッド中央タップで発射モード(伸縮・体を振る)' : 'パッド中央タップでアンカー発射モード')
+    : attached ? '上下で伸縮・左右で体を振る / 自機を引いて付け替え'
     : '自機を引いて離すとアンカー発射';
   if (hint !== lastHint) { hintEl.textContent = hint; lastHint = hint; }
-  reelInEl.classList.toggle('off', !attached);
-  reelOutEl.classList.toggle('off', !attached);
   releaseEl.classList.toggle('off', !attached);
-  reelInEl.classList.toggle('on', attached && input.reelIn);
-  reelOutEl.classList.toggle('on', attached && input.reelOut);
 }
 function finish() {
   finished = true;
@@ -784,7 +790,7 @@ cv.addEventListener('pointerdown', e => {
   e.preventDefault();
   try { cv.setPointerCapture(e.pointerId); } catch (_) {}
   const { x: lx, y: ly } = localXY(e);
-  if (!sling.active && !drag.active && onPlayer(lx, ly)) {
+  if (mode === 'anchor' && !sling.active && !drag.active && onPlayer(lx, ly)) {
     // slingshot: pull back from the square and release to fire the anchor the other way
     sling.active = true; sling.id = e.pointerId;
     sling.sx0 = lx; sling.sy0 = ly; sling.pullX = 0; sling.pullY = 0; sling.aim = null;
@@ -841,50 +847,51 @@ cv.addEventListener('pointerup', e => endPointer(e, false));
 cv.addEventListener('pointercancel', e => endPointer(e, true));
 cv.addEventListener('contextmenu', e => e.preventDefault());
 
-function bindHold(el, key) {
-  const on = e => { e.preventDefault(); input[key] = true; try { el.setPointerCapture(e.pointerId); } catch (_) {} };
-  const off = () => { input[key] = false; };
-  el.addEventListener('pointerdown', on);
-  el.addEventListener('pointerup', off);
-  el.addEventListener('pointercancel', off);
-  el.addEventListener('lostpointercapture', off);
-  el.addEventListener('contextmenu', e => e.preventDefault());
-}
-bindHold(reelInEl, 'reelIn');
-bindHold(reelOutEl, 'reelOut');
 releaseEl.addEventListener('pointerdown', e => { e.preventDefault(); if (running && !finished) detach(); });
 
 window.addEventListener('keydown', e => {
   if (e.repeat && (e.code === 'Space' || e.code === 'KeyR')) return;
   if (e.code === 'KeyA' || e.code === 'ArrowLeft') { input.keyL = true; e.preventDefault(); }
   if (e.code === 'KeyD' || e.code === 'ArrowRight') { input.keyR = true; e.preventDefault(); }
-  if ((e.code === 'KeyW' || e.code === 'ArrowUp') && !e.repeat) { input.jumpBuf = JUMP_BUFFER; e.preventDefault(); }
-  if (e.code === 'KeyZ') { input.reelIn = true; e.preventDefault(); }
-  if (e.code === 'KeyX') { input.reelOut = true; e.preventDefault(); }
+  if (e.code === 'KeyW' || e.code === 'ArrowUp') { input.keyU = true; e.preventDefault(); }
+  if (e.code === 'KeyS' || e.code === 'ArrowDown') { input.keyD = true; e.preventDefault(); }
+  if (e.code === 'KeyE' && !e.repeat) toggleMode();
   if (e.code === 'Space' && running) { e.preventDefault(); detach(); }
   if (e.code === 'KeyR' && running && !finished) doRespawn();
 });
 window.addEventListener('keyup', e => {
   if (e.code === 'KeyA' || e.code === 'ArrowLeft') input.keyL = false;
   if (e.code === 'KeyD' || e.code === 'ArrowRight') input.keyR = false;
-  if (e.code === 'KeyZ') input.reelIn = false;
-  if (e.code === 'KeyX') input.reelOut = false;
+  if (e.code === 'KeyW' || e.code === 'ArrowUp') input.keyU = false;
+  if (e.code === 'KeyS' || e.code === 'ArrowDown') input.keyD = false;
 });
 
-// ---------- Virtual pad (left/right = move, flick up = jump) ----------
-const padEl = $('pad'), knobEl = $('padKnob');
-const pad = { id: null, cx: 0, cy: 0, armed: true };
-const PAD_R = 44, DEAD = 0.18;
+// ---------- Virtual pad (tap center = toggle mode) ----------
+const padEl = $('pad'), knobEl = $('padKnob'), modeNameEl = $('modeName'), modeDescEl = $('modeDesc');
+const pad = { id: null, cx: 0, cy: 0, centerTap: false, t0: 0 };
+const PAD_R = 44, DEAD = 0.18, CENTER_R = 24, TAP_SLOP = 12;
+function toggleMode() {
+  mode = mode === 'move' ? 'anchor' : 'move';
+  padEl.classList.toggle('anchor', mode === 'anchor');
+  modeNameEl.textContent = mode === 'anchor' ? '発射' : '移動';
+  modeNameEl.classList.toggle('anchor', mode === 'anchor');
+  modeDescEl.innerHTML = mode === 'anchor'
+    ? '自機を引いて発射<br>▲伸ばす ▼縮める<br>◀▶ 体を振る'
+    : '◀▶ 歩く<br>中央タップで発射モード';
+  if (mode === 'move' && sling.active) { sling.active = false; sling.id = null; }
+}
+const axis = v => Math.abs(v) < DEAD ? 0 : (v - Math.sign(v) * DEAD) / (1 - DEAD);
 function padMove(e) {
   let dx = e.clientX - pad.cx, dy = e.clientY - pad.cy;
+  if (pad.centerTap) {
+    if (Math.hypot(e.clientX - pad.sx, e.clientY - pad.sy) < TAP_SLOP) return;
+    pad.centerTap = false; // it became a stick push
+  }
   const d = Math.hypot(dx, dy);
   if (d > PAD_R) { dx *= PAD_R / d; dy *= PAD_R / d; }
   knobEl.style.transform = `translate(${dx}px, ${dy}px)`;
-  const nx = dx / PAD_R, ny = dy / PAD_R;
-  input.padX = Math.abs(nx) < DEAD ? 0 : (nx - Math.sign(nx) * DEAD) / (1 - DEAD);
-  if (ny < -0.55 && pad.armed) { input.jumpBuf = JUMP_BUFFER; pad.armed = false; }
-  if (ny > -0.3) pad.armed = true;
-  padEl.classList.toggle('jump', ny < -0.55);
+  input.padX = axis(dx / PAD_R);
+  input.padY = axis(dy / PAD_R);
 }
 padEl.addEventListener('pointerdown', e => {
   e.preventDefault();
@@ -893,22 +900,25 @@ padEl.addEventListener('pointerdown', e => {
   try { padEl.setPointerCapture(e.pointerId); } catch (_) {}
   const r = padEl.getBoundingClientRect();
   pad.cx = r.left + r.width / 2; pad.cy = r.top + r.height / 2;
-  pad.armed = true;
+  pad.sx = e.clientX; pad.sy = e.clientY; pad.t0 = performance.now();
+  pad.centerTap = Math.hypot(e.clientX - pad.cx, e.clientY - pad.cy) < CENTER_R;
+  padEl.classList.add('pressed');
   padMove(e);
 });
 padEl.addEventListener('pointermove', e => { if (e.pointerId === pad.id) padMove(e); });
 function padEnd(e) {
   if (e && e.pointerId !== pad.id) return;
-  pad.id = null; input.padX = 0; pad.armed = true;
+  if (e && e.type === 'pointerup' && pad.centerTap && performance.now() - pad.t0 < 500) toggleMode();
+  pad.id = null; pad.centerTap = false; input.padX = 0; input.padY = 0;
   knobEl.style.transform = '';
-  padEl.classList.remove('jump');
+  padEl.classList.remove('pressed');
 }
 padEl.addEventListener('pointerup', padEnd);
 padEl.addEventListener('pointercancel', padEnd);
 padEl.addEventListener('lostpointercapture', padEnd);
 padEl.addEventListener('contextmenu', e => e.preventDefault());
 
-window.addEventListener('blur', () => { padEnd(); input.keyL = input.keyR = false; input.reelIn = input.reelOut = false; drag.active = false; drag.id = null; pointers.clear(); sling.active = false; sling.id = null; });
+window.addEventListener('blur', () => { padEnd(); input.keyL = input.keyR = input.keyU = input.keyD = false; drag.active = false; drag.id = null; pointers.clear(); sling.active = false; sling.id = null; });
 
 // ---------- Sheets ----------
 $('btnStart').addEventListener('click', () => { $('startSheet').hidden = true; running = true; });
