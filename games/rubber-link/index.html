@@ -30,7 +30,7 @@ body { font-family: var(--font-body); -webkit-user-select: none; user-select: no
 .stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
 canvas#game { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 .deck { flex: 0 0 auto; position: relative; background: var(--ink); border-top: 4px solid var(--rubber); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 14px max(16px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 14px) max(16px, env(safe-area-inset-left, 0px)); touch-action: none; }
-.deck-left { justify-self: start; display: flex; flex-direction: column; gap: 6px; }
+.deck-left { justify-self: start; }
 .deck-right { justify-self: end; display: flex; flex-direction: column; gap: 10px; }
 .deck-label { font-size: 10px; font-weight: 700; letter-spacing: 0.14em; color: #9fb4c0; }
 @media (orientation: landscape) and (max-height: 560px) {
@@ -46,10 +46,10 @@ canvas#game { position: absolute; inset: 0; width: 100%; height: 100%; display: 
 .hud-tr { top: calc(env(safe-area-inset-top, 0px) + 10px); right: 12px; display: flex; gap: 8px; pointer-events: auto; }
 .hint-wrap { margin-top: 8px; max-width: 60vw; }
 
-.release { width: 64px; height: 64px; border-radius: 50%; border: 3px solid var(--paper); background: var(--rubber); color: var(--paper); font-family: var(--font-body); font-weight: 700; font-size: 13px; box-shadow: 0 4px 0 #0e161c; touch-action: none; cursor: pointer; padding: 0; }
-.release.off { opacity: 0.3; }
-.release:active { transform: translateY(2px); box-shadow: 0 2px 0 #0e161c; }
-.release:focus-visible { outline: 3px solid var(--yolk); outline-offset: 2px; }
+.rope-read { display: flex; flex-direction: column; gap: 4px; }
+.rope-val { font-family: var(--font-display); font-size: 18px; line-height: 1; color: var(--paper); font-variant-numeric: tabular-nums; }
+.rope-val.on { color: var(--yolk); }
+.rope-sub { font-size: 10px; font-weight: 700; color: #9fb4c0; }
 
 .pad { position: relative; width: 128px; height: 128px; border-radius: 50%; border: 3px solid var(--paper); background: var(--paper); box-shadow: 0 4px 0 #0e161c; touch-action: none; cursor: pointer; }
 .pad::before, .pad::after { content: ""; position: absolute; left: 50%; top: 50%; background: rgba(29, 43, 54, 0.14); transform: translate(-50%, -50%); border-radius: 2px; }
@@ -67,6 +67,7 @@ canvas#game { position: absolute; inset: 0; width: 100%; height: 100%; display: 
 .pad-arrow.down { bottom: 7px; left: 50%; transform: translateX(-50%); font-size: 11px; text-align: center; }
 .pad .anc { display: none; }
 .pad.anchor .anc { display: block; }
+.pad.anchor:not(.linked) .pad-arrow.anc { display: none; }
 .pad.anchor .mov { display: none; }
 .pad-arrow small { display: block; font-family: var(--font-body); font-size: 9px; font-weight: 700; color: var(--slate); }
 .mode { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
@@ -125,15 +126,19 @@ canvas#game { position: absolute; inset: 0; width: 100%; height: 100%; display: 
   </div>
   <div class="deck" id="deck">
     <div class="deck-left">
-      <button class="release off" id="btnRelease" type="button" aria-label="アンカー解除">解除</button>
+      <div class="rope-read">
+        <span class="deck-label">ゴム</span>
+        <span class="rope-val" id="ropeVal">—</span>
+        <span class="rope-sub" id="ropeSub">未接続</span>
+      </div>
     </div>
     <div class="pad-wrap">
-      <div class="pad" id="pad" role="group" aria-label="移動パッド(上でジャンプ)">
+      <div class="pad" id="pad" role="group" aria-label="パッド(中央タップでモード切替)">
         <span class="pad-arrow up anc">▲<small>伸ばす</small></span>
         <span class="pad-arrow down anc"><small>縮める</small>▼</span>
         <span class="pad-arrow left">◀</span>
         <span class="pad-arrow right">▶</span>
-        <div class="pad-knob" id="padKnob"><span class="mov">移動</span><span class="anc">発射</span></div>
+        <div class="pad-knob" id="padKnob"><span class="mov">移動</span><span class="anc" id="knobLabel">発射</span></div>
       </div>
     </div>
     <div class="deck-right">
@@ -151,15 +156,14 @@ canvas#game { position: absolute; inset: 0; width: 100%; height: 100%; display: 
     <h1 class="logo">RUBBER<br><span class="band">LINK</span></h1>
     <p class="tag">ひっぱる・のびる・はねかえる</p>
     <ul class="howto">
-      <li><b>モード</b><span>パッドの<strong>真ん中をタップ</strong>で「移動モード」と「アンカー発射モード」を切り替え。</span></li>
-      <li><b>移動</b><span>移動モードでパッドを左右に倒して歩く。</span></li>
-      <li><b>スリング</b><span>発射モードで<strong>自機に触れて引き、離す</strong>と、引いた方向と反対へアンカーを発射。ブロックに刺さると<strong>ゴム紐</strong>でつながる。照準中は時間がゆっくりになる。</span></li>
-      <li><b>ドラッグ</b><span>つながっている間、自機以外の場所をドラッグすると四角を引っ張れる。離すとゴムの反動で飛び出す。</span></li>
-      <li><b>タップ</b><span>つながっている間に自機以外をタップ(または「解除」)でアンカー解除。</span></li>
-      <li><b>伸縮</b><span>発射モードでパッドを上に倒すとゴムが伸び、下に倒すと縮む。</span></li>
-      <li><b>振る</b><span>発射モードでパッドを左右に倒すと体を振る。揺れに合わせてタイミングよく振ると、ブランコのように振り幅が大きくなる。</span></li>
+      <li><b>移動</b><span>移動モードでパッドを左右に倒して歩く。パッドの<strong>真ん中をタップ</strong>でアンカー発射モードへ。</span></li>
+      <li><b>発射</b><span>発射モードで<strong>パッドを引いて離す</strong>と、引いた方向と反対へアンカーを発射(スリング)。ブロックに刺さると<strong>ゴム紐</strong>でつながる。空中での照準中は時間がゆっくりになる。</span></li>
+      <li><b>伸縮</b><span>つながっている間、パッド上でゴムが伸び、下で縮む。</span></li>
+      <li><b>振る</b><span>ぶら下がり中はパッド左右で体を振る。揺れに合わせて振ると、ブランコのように振り幅が大きくなる。地面にいるときは左右で歩ける。</span></li>
+      <li><b>解除</b><span>つながっている間にパッドの<strong>真ん中をタップ</strong>で解除。つながっていないときの真ん中タップは移動モードへ戻る。</span></li>
+      <li><b>ドラッグ</b><span>つながっている間、プレイ画面をドラッグすると四角を引っ張れる。離すとゴムの反動で飛び出す(画面タップでも解除)。</span></li>
     </ul>
-    <p class="pc">斜線入りの金属ブロックにはアンカーが刺さりません。右上の旗がゴール。<br>PC: E でモード切替、A・D(←→)で移動/体を振る、W・S(↑↓)で伸ばす/縮める、自機をドラッグして離すと発射、Space で解除、R でリトライ。</p>
+    <p class="pc">斜線入りの金属ブロックにはアンカーが刺さりません。右上の旗がゴール。<br>PC: パッドはマウスでも操作可。E(または Space)でパッド中央タップと同じ、A・D(←→)で移動/体を振る、W・S(↑↓)で伸ばす/縮める、R でリトライ。</p>
     <button class="btn primary" id="btnStart" type="button">はじめる</button>
   </div>
 </div>
@@ -202,7 +206,8 @@ const DEFAULTS = {
   BOUNCE: 0.22, // 壁の反発
   MOVE: 280,    // 歩く速さ
   SWING: 520,   // ぶら下がり中のこぐ力 / 空中制御
-  SLOW: 0.35    // スリング照準中の時間の速さ(空中のみ)
+  SLOW: 0.35,   // 照準中の時間の速さ(空中のみ)
+  AIMDIR: 0     // 0=引いた反対へ発射(スリング) / 1=倒した方向へ発射
 };
 const TUNE_SPEC = [
   ['G', '重力', 600, 3000, 10],
@@ -216,7 +221,8 @@ const TUNE_SPEC = [
   ['BOUNCE', '壁の反発', 0, 0.9, 0.01],
   ['MOVE', '歩く速さ', 100, 600, 5],
   ['SWING', '体を振る力 / 空中制御', 0, 1500, 10],
-  ['SLOW', '照準中のスロー(1=なし)', 0.1, 1, 0.05]
+  ['SLOW', '照準中のスロー(1=なし)', 0.1, 1, 0.05],
+  ['AIMDIR', '発射方向 (0=引いた反対 / 1=倒した方向)', 0, 1, 1]
 ];
 
 const P = { ...DEFAULTS };
@@ -273,6 +279,7 @@ let shake = 0;
 let marker = null;
 const sling = { active: false, id: null, sx0: 0, sy0: 0, pullX: 0, pullY: 0, aim: null };
 const SLING_MIN = 18, SLING_MAX = 90;
+const fireDir = () => P.AIMDIR >= 0.5 ? [sling.pullX, sling.pullY] : [-sling.pullX, -sling.pullY];
 const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------- Canvas ----------
@@ -415,17 +422,16 @@ function step(dt) {
   const mx = moveAxis();
   const onGround = pl.grounded;
   if (mx !== 0) {
-    if (mode === 'anchor') {
-      if (hook.state === 'attached') {
-        // push along the tangent of the rope; pushing with the swing pumps it higher
-        const dx = hook.x - pl.x, dy = hook.y - pl.y, d = Math.hypot(dx, dy) || 1;
-        const tx = -dy / d, ty = dx / d;
-        const s = Math.sign(tx) || 1;
-        ax += tx * s * mx * P.SWING; ay += ty * s * mx * P.SWING;
-      }
-    } else if (onGround) {
+    if (onGround) {
+      // both modes: walk on the ground (anchor mode too, even while linked)
       const target = mx * P.MOVE;
       ax += Math.max(-3200, Math.min(3200, (target - pl.vx) * 16));
+    } else if (mode === 'anchor' && hook.state === 'attached') {
+      // push along the tangent of the rope; pushing with the swing pumps it higher
+      const dx = hook.x - pl.x, dy = hook.y - pl.y, d = Math.hypot(dx, dy) || 1;
+      const tx = -dy / d, ty = dx / d;
+      const s = Math.sign(tx) || 1;
+      ax += tx * s * mx * P.SWING; ay += ty * s * mx * P.SWING;
     } else if (pl.vx * mx < P.MOVE) {
       ax += mx * P.SWING * 0.6;
     }
@@ -456,7 +462,7 @@ function step(dt) {
     else { const t = pl.y + HALF - b.y, u = b.y + b.h - (pl.y - HALF); if (t < u) { pl.y -= t; pl.grounded = true; } else pl.y += u; }
     pl.vy = s > 260 ? -pl.vy * P.BOUNCE : 0;
   }
-  if (pl.grounded && (moveAxis() === 0 || mode === 'anchor')) pl.vx *= Math.exp(-9 * dt);
+  if (pl.grounded && moveAxis() === 0) pl.vx *= Math.exp(-9 * dt);
 
   // hook flight
   if (hook.state === 'flying') {
@@ -483,7 +489,7 @@ function step(dt) {
 function update(dt) {
   if (running && !finished) {
     const simDt = sling.active && !pl.grounded ? dt * P.SLOW : dt;
-    if (sling.active) sling.aim = computeAim(-sling.pullX, -sling.pullY);
+    if (sling.active) sling.aim = computeAim(...fireDir());
     let acc = simDt;
     while (acc > 1e-6) { const h = Math.min(STEP, acc); step(h); acc -= h; }
     elapsed += dt;
@@ -750,7 +756,7 @@ function render() {
 
 // ---------- HUD ----------
 const $ = id => document.getElementById(id);
-const timerEl = $('timer'), subEl = $('sub'), hintEl = $('hint'), releaseEl = $('btnRelease');
+const timerEl = $('timer'), subEl = $('sub'), hintEl = $('hint'), ropeValEl = $('ropeVal'), ropeSubEl = $('ropeSub');
 const fmt = t => { const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(2).padStart(5, '0')}`; };
 let lastHint = '';
 function updateHud() {
@@ -758,13 +764,20 @@ function updateHud() {
   subEl.textContent = `CHECK ${checkpoint}/${CHECKS.length} · 落下 ${falls}`;
   const attached = hook.state === 'attached';
   const pulled = sling.active && Math.hypot(sling.pullX, sling.pullY) >= SLING_MIN;
-  const hint = sling.active ? (!pulled ? '引っ張って向きを決める(戻すとキャンセル)' : sling.aim && sling.aim.ok ? '離すとアンカー発射' : 'その方向は刺さらない')
+  const hint = sling.active ? (!pulled ? 'パッドを引いて向きを決める(戻すとキャンセル)' : sling.aim && sling.aim.ok ? '離すとアンカー発射' : 'その方向は刺さらない')
     : drag.active ? '指を離すとゴムの反動で飛び出す'
-    : mode === 'move' ? (attached ? 'パッド中央タップで発射モード(伸縮・体を振る)' : 'パッド中央タップでアンカー発射モード')
-    : attached ? '上下で伸縮・左右で体を振る / 自機を引いて付け替え'
-    : '自機を引いて離すとアンカー発射';
+    : mode === 'move' ? 'パッド中央タップでアンカー発射モード'
+    : attached ? (pl.grounded ? '左右で歩く・上下で伸縮 / 中央タップで解除' : '左右で体を振る・上下で伸縮 / 中央タップで解除')
+    : 'パッドを引いて離すとアンカー発射 / 中央タップで移動モード';
   if (hint !== lastHint) { hintEl.textContent = hint; lastHint = hint; }
-  releaseEl.classList.toggle('off', !attached);
+  ropeValEl.textContent = attached ? `${(hook.rest / 40).toFixed(1)}m` : '—';
+  ropeValEl.classList.toggle('on', attached);
+  if (attached) {
+    const d = Math.hypot(hook.x - pl.x, hook.y - pl.y);
+    ropeSubEl.textContent = d > hook.rest + 2 ? `伸び ${Math.round((d / hook.rest - 1) * 100)}%` : 'たるみ';
+  } else ropeSubEl.textContent = hook.state === 'flying' ? '発射中' : '未接続';
+  padEl.classList.toggle('linked', attached);
+  if (knobLabelEl) knobLabelEl.textContent = hook.state === 'none' ? '発射' : '解除';
 }
 function finish() {
   finished = true;
@@ -781,21 +794,12 @@ function finish() {
 // ---------- Input ----------
 const pointers = new Map();
 const TAP_MOVE = 10;
-function onPlayer(lx, ly) {
-  const sp = toScreen(pl.x, pl.y);
-  return Math.hypot(lx - sp.x, ly - sp.y) < Math.max(46, HALF * scale + 30);
-}
 cv.addEventListener('pointerdown', e => {
   if (!running || finished) return;
   e.preventDefault();
   try { cv.setPointerCapture(e.pointerId); } catch (_) {}
   const { x: lx, y: ly } = localXY(e);
-  if (mode === 'anchor' && !sling.active && !drag.active && onPlayer(lx, ly)) {
-    // slingshot: pull back from the square and release to fire the anchor the other way
-    sling.active = true; sling.id = e.pointerId;
-    sling.sx0 = lx; sling.sy0 = ly; sling.pullX = 0; sling.pullY = 0; sling.aim = null;
-    pointers.set(e.pointerId, { mode: 'sling' });
-  } else if (hook.state === 'attached' && !drag.active && drag.id === null && !sling.active) {
+  if (hook.state === 'attached' && !drag.active && drag.id === null) {
     // may become a rubber drag, or a tap (= detach)
     drag.id = e.pointerId; drag.sx0 = lx; drag.sy0 = ly;
     pointers.set(e.pointerId, { mode: 'pending' });
@@ -809,10 +813,6 @@ cv.addEventListener('pointermove', e => {
   const p = pointers.get(e.pointerId);
   if (!p) return;
   const { x: lx, y: ly } = localXY(e);
-  if (p.mode === 'sling') {
-    sling.pullX = lx - sling.sx0; sling.pullY = ly - sling.sy0;
-    return;
-  }
   if (p.mode === 'pending' && hook.state === 'attached') {
     if (Math.hypot(lx - drag.sx0, ly - drag.sy0) > TAP_MOVE) {
       p.mode = 'drag';
@@ -830,15 +830,6 @@ function endPointer(e, cancelled) {
   const p = pointers.get(e.pointerId);
   if (!p) return;
   pointers.delete(e.pointerId);
-  if (p.mode === 'sling') {
-    const pulled = Math.hypot(sling.pullX, sling.pullY) >= SLING_MIN;
-    if (!cancelled && pulled && running && !finished) {
-      const aim = computeAim(-sling.pullX, -sling.pullY);
-      fireHook(aim);
-    }
-    sling.active = false; sling.id = null; sling.aim = null;
-    return;
-  }
   if (e.pointerId === drag.id) drag.id = null;
   if (p.mode === 'drag') { drag.active = false; }
   else if (!cancelled && (p.mode === 'pending' || p.mode === 'tapDetach') && hook.state === 'attached') detach();
@@ -847,7 +838,6 @@ cv.addEventListener('pointerup', e => endPointer(e, false));
 cv.addEventListener('pointercancel', e => endPointer(e, true));
 cv.addEventListener('contextmenu', e => e.preventDefault());
 
-releaseEl.addEventListener('pointerdown', e => { e.preventDefault(); if (running && !finished) detach(); });
 
 window.addEventListener('keydown', e => {
   if (e.repeat && (e.code === 'Space' || e.code === 'KeyR')) return;
@@ -855,8 +845,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'KeyD' || e.code === 'ArrowRight') { input.keyR = true; e.preventDefault(); }
   if (e.code === 'KeyW' || e.code === 'ArrowUp') { input.keyU = true; e.preventDefault(); }
   if (e.code === 'KeyS' || e.code === 'ArrowDown') { input.keyD = true; e.preventDefault(); }
-  if (e.code === 'KeyE' && !e.repeat) toggleMode();
-  if (e.code === 'Space' && running) { e.preventDefault(); detach(); }
+  if ((e.code === 'KeyE' || e.code === 'Space') && !e.repeat) { e.preventDefault(); centerTap(); }
   if (e.code === 'KeyR' && running && !finished) doRespawn();
 });
 window.addEventListener('keyup', e => {
@@ -867,8 +856,8 @@ window.addEventListener('keyup', e => {
 });
 
 // ---------- Virtual pad (tap center = toggle mode) ----------
-const padEl = $('pad'), knobEl = $('padKnob'), modeNameEl = $('modeName'), modeDescEl = $('modeDesc');
-const pad = { id: null, cx: 0, cy: 0, centerTap: false, t0: 0 };
+const padEl = $('pad'), knobEl = $('padKnob'), knobLabelEl = $('knobLabel'), modeNameEl = $('modeName'), modeDescEl = $('modeDesc');
+const pad = { id: null, cx: 0, cy: 0, centerTap: false, t0: 0, aiming: false };
 const PAD_R = 44, DEAD = 0.18, CENTER_R = 24, TAP_SLOP = 12;
 function toggleMode() {
   mode = mode === 'move' ? 'anchor' : 'move';
@@ -876,9 +865,16 @@ function toggleMode() {
   modeNameEl.textContent = mode === 'anchor' ? '発射' : '移動';
   modeNameEl.classList.toggle('anchor', mode === 'anchor');
   modeDescEl.innerHTML = mode === 'anchor'
-    ? '自機を引いて発射<br>▲伸ばす ▼縮める<br>◀▶ 体を振る'
+    ? 'パッドを引いて離す=発射<br>▲伸ばす ▼縮める<br>◀▶ 体を振る / 歩く<br>中央タップ=解除'
     : '◀▶ 歩く<br>中央タップで発射モード';
   if (mode === 'move' && sling.active) { sling.active = false; sling.id = null; }
+}
+// center tap: move mode -> anchor mode; anchor mode -> release the anchor, or back to move mode when not linked
+function centerTap() {
+  if (!running || finished) return;
+  if (mode === 'move') toggleMode();
+  else if (hook.state !== 'none') detach();
+  else toggleMode();
 }
 const axis = v => Math.abs(v) < DEAD ? 0 : (v - Math.sign(v) * DEAD) / (1 - DEAD);
 function padMove(e) {
@@ -890,6 +886,16 @@ function padMove(e) {
   const d = Math.hypot(dx, dy);
   if (d > PAD_R) { dx *= PAD_R / d; dy *= PAD_R / d; }
   knobEl.style.transform = `translate(${dx}px, ${dy}px)`;
+  if (!pad.aiming && mode === 'anchor' && hook.state === 'none' && running && !finished) {
+    // this push is an aim: pull the pad like a slingshot
+    pad.aiming = true;
+    sling.active = true; sling.aim = null;
+  }
+  if (pad.aiming) {
+    sling.pullX = dx / PAD_R * SLING_MAX; sling.pullY = dy / PAD_R * SLING_MAX;
+    input.padX = 0; input.padY = 0;
+    return;
+  }
   input.padX = axis(dx / PAD_R);
   input.padY = axis(dy / PAD_R);
 }
@@ -908,7 +914,12 @@ padEl.addEventListener('pointerdown', e => {
 padEl.addEventListener('pointermove', e => { if (e.pointerId === pad.id) padMove(e); });
 function padEnd(e) {
   if (e && e.pointerId !== pad.id) return;
-  if (e && e.type === 'pointerup' && pad.centerTap && performance.now() - pad.t0 < 500) toggleMode();
+  if (e && e.type === 'pointerup' && pad.centerTap && performance.now() - pad.t0 < 500) centerTap();
+  if (pad.aiming) {
+    const pulled = Math.hypot(sling.pullX, sling.pullY) >= SLING_MIN;
+    if (e && e.type === 'pointerup' && pulled && running && !finished && hook.state === 'none') fireHook(computeAim(...fireDir()));
+    sling.active = false; sling.aim = null; pad.aiming = false;
+  }
   pad.id = null; pad.centerTap = false; input.padX = 0; input.padY = 0;
   knobEl.style.transform = '';
   padEl.classList.remove('pressed');
@@ -918,7 +929,7 @@ padEl.addEventListener('pointercancel', padEnd);
 padEl.addEventListener('lostpointercapture', padEnd);
 padEl.addEventListener('contextmenu', e => e.preventDefault());
 
-window.addEventListener('blur', () => { padEnd(); input.keyL = input.keyR = input.keyU = input.keyD = false; drag.active = false; drag.id = null; pointers.clear(); sling.active = false; sling.id = null; });
+window.addEventListener('blur', () => { padEnd(); input.keyL = input.keyR = input.keyU = input.keyD = false; drag.active = false; drag.id = null; pointers.clear(); sling.active = false; sling.id = null; pad.aiming = false; });
 
 // ---------- Sheets ----------
 $('btnStart').addEventListener('click', () => { $('startSheet').hidden = true; running = true; });
