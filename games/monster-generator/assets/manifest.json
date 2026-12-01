@@ -7,6 +7,8 @@
     "COLOR",
     "NOTES"
   ],
+  "preferBias": 1.5,
+  "names": "names.json",
   "categories": [
     {
       "id": "head",
@@ -15,6 +17,11 @@
       "jitter": [
         0.85,
         1.35
+      ],
+      "rot": [
+        0.15,
+        0.25,
+        0.12
       ]
     },
     {
@@ -24,6 +31,11 @@
       "jitter": [
         0.85,
         1.3
+      ],
+      "rot": [
+        0,
+        0,
+        0
       ]
     },
     {
@@ -34,6 +46,11 @@
       "jitter": [
         0.8,
         1.8
+      ],
+      "rot": [
+        0.1,
+        0,
+        0.1
       ]
     },
     {
@@ -43,6 +60,11 @@
       "jitter": [
         0.8,
         1.4
+      ],
+      "rot": [
+        0.12,
+        0.15,
+        0.08
       ]
     },
     {
@@ -52,6 +74,11 @@
       "jitter": [
         0.85,
         1.3
+      ],
+      "rot": [
+        0,
+        0,
+        0
       ]
     },
     {
@@ -62,6 +89,11 @@
       "jitter": [
         0.7,
         1.5
+      ],
+      "rot": [
+        0.15,
+        0.25,
+        0.3
       ]
     },
     {
@@ -72,6 +104,11 @@
       "jitter": [
         0.7,
         1.5
+      ],
+      "rot": [
+        0.35,
+        0.4,
+        0.15
       ]
     },
     {
@@ -82,6 +119,11 @@
       "jitter": [
         0.7,
         1.5
+      ],
+      "rot": [
+        0.3,
+        0,
+        0.2
       ]
     },
     {
@@ -92,6 +134,11 @@
       "jitter": [
         0.8,
         1.4
+      ],
+      "rot": [
+        0.15,
+        0,
+        0
       ]
     },
     {
@@ -102,6 +149,11 @@
       "jitter": [
         0.8,
         1.5
+      ],
+      "rot": [
+        0.2,
+        0,
+        0
       ]
     },
     {
@@ -112,6 +164,11 @@
       "jitter": [
         0.8,
         1.3
+      ],
+      "rot": [
+        0,
+        0,
+        0
       ]
     }
   ],
@@ -456,6 +513,163 @@
           "humanoid",
           "serpentine"
         ]
+      },
+      {
+        "id": "head_07",
+        "name": "複眼頭",
+        "file": "heads/head_07.glb",
+        "anchors": {
+          "crown": {
+            "p": [
+              0,
+              0.86,
+              0
+            ]
+          },
+          "mouth": {
+            "p": [
+              0,
+              0.2,
+              0.42
+            ]
+          }
+        },
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "head_08",
+        "name": "触手頭",
+        "file": "heads/head_08.glb",
+        "anchors": {
+          "crown": {
+            "p": [
+              0,
+              1.13,
+              0
+            ]
+          },
+          "mouth": {
+            "p": [
+              0,
+              0.32,
+              0.42
+            ]
+          }
+        },
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "head_09",
+        "name": "ふたつ頭",
+        "file": "heads/head_09.glb",
+        "anchors": {
+          "crown": [
+            {
+              "p": [
+                0.4,
+                0.82,
+                0
+              ],
+              "s": 0.72
+            },
+            {
+              "p": [
+                -0.4,
+                0.82,
+                0
+              ],
+              "s": 0.72
+            }
+          ],
+          "mouth": [
+            {
+              "p": [
+                0.4,
+                0.24,
+                0.32
+              ],
+              "s": 0.72
+            },
+            {
+              "p": [
+                -0.4,
+                0.24,
+                0.32
+              ],
+              "s": 0.72
+            }
+          ]
+        },
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "head_10",
+        "name": "ゾウ頭",
+        "file": "heads/head_10.glb",
+        "anchors": {
+          "crown": {
+            "p": [
+              0,
+              1.04,
+              -0.02
+            ]
+          },
+          "mouth": {
+            "p": [
+              0,
+              0.32,
+              0.36
+            ]
+          }
+        },
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "head_11",
+        "name": "たてがみ頭",
+        "file": "heads/head_11.glb",
+        "anchors": {
+          "crown": {
+            "p": [
+              0,
+              0.93,
+              0.08
+            ]
+          },
+          "mouth": {
+            "p": [
+              0,
+              0.27,
+              0.52
+            ]
+          }
+        },
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
       }
     ],
     "torso": [
@@ -498,6 +712,118 @@
           "humanoid",
           "insect",
           "quadruped"
+        ]
+      },
+      {
+        "id": "torso_05",
+        "name": "でっぷり胴",
+        "file": "torsos/torso_05.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ],
+        "bulk": [
+          1.32,
+          1.14,
+          1.32
+        ]
+      },
+      {
+        "id": "torso_06",
+        "name": "ひょろ長胴",
+        "file": "torsos/torso_06.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ],
+        "bulk": [
+          0.78,
+          1.35,
+          0.78
+        ]
+      },
+      {
+        "id": "torso_07",
+        "name": "甲殻胴",
+        "file": "torsos/torso_07.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ],
+        "bulk": [
+          1.05,
+          1.05,
+          1.12
+        ]
+      },
+      {
+        "id": "torso_08",
+        "name": "岩石胴",
+        "file": "torsos/torso_08.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ],
+        "bulk": [
+          1.12,
+          1.05,
+          1.12
+        ]
+      },
+      {
+        "id": "torso_09",
+        "name": "樹木胴",
+        "file": "torsos/torso_09.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ],
+        "bulk": [
+          1,
+          1.1,
+          1
+        ]
+      },
+      {
+        "id": "torso_10",
+        "name": "多節胴",
+        "file": "torsos/torso_10.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ],
+        "bulk": [
+          1,
+          1.15,
+          1
+        ]
+      },
+      {
+        "id": "torso_11",
+        "name": "魚胴",
+        "file": "torsos/torso_11.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ],
+        "bulk": [
+          0.95,
+          1.12,
+          1
         ]
       }
     ],
@@ -594,6 +920,90 @@
           "humanoid",
           "insect"
         ]
+      },
+      {
+        "id": "arm_04",
+        "name": "おおづめ腕",
+        "file": "arms/arm_04.glb",
+        "anchors": {
+          "hand": {
+            "p": [
+              0,
+              -1.02,
+              0.04
+            ]
+          }
+        },
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "arm_05",
+        "name": "カニのハサミ",
+        "file": "arms/arm_05.glb",
+        "anchors": {},
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "arm_06",
+        "name": "つばさ腕",
+        "file": "arms/arm_06.glb",
+        "anchors": {
+          "hand": {
+            "p": [
+              0,
+              -1.02,
+              0.04
+            ]
+          }
+        },
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "arm_07",
+        "name": "かま腕",
+        "file": "arms/arm_07.glb",
+        "anchors": {},
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "arm_08",
+        "name": "たて腕",
+        "file": "arms/arm_08.glb",
+        "anchors": {
+          "hand": {
+            "p": [
+              0,
+              -1.02,
+              0.04
+            ]
+          }
+        },
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
       }
     ],
     "leg": [
@@ -650,6 +1060,110 @@
           "quadruped",
           "humanoid"
         ]
+      },
+      {
+        "id": "leg_04",
+        "name": "ひづめ脚",
+        "file": "legs/leg_04.glb",
+        "anchors": {},
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "leg_05",
+        "name": "とり脚",
+        "file": "legs/leg_05.glb",
+        "anchors": {},
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "leg_06",
+        "name": "きょうりゅう脚",
+        "file": "legs/leg_06.glb",
+        "anchors": {
+          "foot": {
+            "p": [
+              0,
+              -1.03,
+              0.34
+            ]
+          }
+        },
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "leg_07",
+        "name": "くも脚",
+        "file": "legs/leg_07.glb",
+        "anchors": {
+          "foot": {
+            "p": [
+              0,
+              -1,
+              0.48
+            ]
+          }
+        },
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "leg_08",
+        "name": "でか足",
+        "file": "legs/leg_08.glb",
+        "anchors": {
+          "foot": {
+            "p": [
+              0,
+              -1,
+              0.62
+            ]
+          }
+        },
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "leg_09",
+        "name": "たかんせつ脚",
+        "file": "legs/leg_09.glb",
+        "anchors": {
+          "foot": {
+            "p": [
+              0,
+              -1.02,
+              0.05
+            ]
+          }
+        },
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
       }
     ],
     "wing": [
@@ -687,6 +1201,17 @@
           "insect",
           "serpentine",
           "humanoid"
+        ]
+      },
+      {
+        "id": "wing_04",
+        "name": "ドラゴン翼",
+        "file": "wings/wing_04.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
         ]
       }
     ],
@@ -735,6 +1260,61 @@
           "humanoid",
           "quadruped"
         ]
+      },
+      {
+        "id": "tail_05",
+        "name": "ドラゴン尾",
+        "file": "tails/tail_05.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "tail_06",
+        "name": "さかな尾",
+        "file": "tails/tail_06.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "tail_07",
+        "name": "ハンマー尾",
+        "file": "tails/tail_07.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "tail_08",
+        "name": "トゲ尾",
+        "file": "tails/tail_08.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "tail_09",
+        "name": "みつまた尾",
+        "file": "tails/tail_09.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
       }
     ],
     "horn": [
@@ -776,12 +1356,34 @@
       },
       {
         "id": "horn_04",
-        "name": "枝角",
+        "name": "鹿角",
         "file": "horns/horn_04.glb",
         "prefer": [
           "quadruped",
           "humanoid",
           "insect"
+        ]
+      },
+      {
+        "id": "horn_05",
+        "name": "ねじれ角",
+        "file": "horns/horn_05.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "horn_06",
+        "name": "かんむり角",
+        "file": "horns/horn_06.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
         ]
       }
     ],
@@ -820,6 +1422,28 @@
           "serpentine",
           "humanoid",
           "insect"
+        ]
+      },
+      {
+        "id": "fang_04",
+        "name": "ぎっしり牙",
+        "file": "fangs/fang_04.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
+        ]
+      },
+      {
+        "id": "fang_05",
+        "name": "マンモス牙",
+        "file": "fangs/fang_05.glb",
+        "prefer": [
+          "humanoid",
+          "quadruped",
+          "insect",
+          "serpentine"
         ]
       }
     ],
