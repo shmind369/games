@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Robot Duel Prototype</title>
+<style>
+/* VOICE occasion (game prototype, tuning tool)
+   IDEA a mech arena test range: cockpit-style HUD over a gridded proving ground
+   PICTURE the full-screen 3D arena with the player mech and dummy
+   COLOUR night navy ground, cyan HUD ink, orange accent for boost / quick turn
+   TYPE system sans + monospace readouts (debug HUD)
+   LAYOUT full screen canvas; debug top-left, radar + settings top-right, pad bottom centre */
+:root{color-scheme:dark;--bg:#070b16;--ink:#d8f3ff;--hud:#5fe3ff;--acc:#ff8a2a;--panel:rgba(8,16,32,.78);--line:rgba(95,227,255,.35)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+canvas#view{position:fixed;inset:0;width:100%;height:100%;display:block}
+#debug{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));left:calc(8px + env(safe-area-inset-left,0px));background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 9px;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;color:var(--ink);pointer-events:none;min-width:168px;z-index:5}
+#debug b{color:var(--hud);font-weight:600;display:inline-block;width:5.2em}
+#debug .on{color:var(--acc);font-weight:700}
+#radar{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));right:calc(56px + env(safe-area-inset-right,0px));width:84px;height:84px;z-index:5;pointer-events:none}
+#gear{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));right:calc(8px + env(safe-area-inset-right,0px));width:44px;height:44px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--hud);font-size:22px;z-index:7;cursor:pointer}
+#gear:active{background:#123}
+#tune{position:fixed;top:calc(60px + env(safe-area-inset-top,0px));right:calc(8px + env(safe-area-inset-right,0px));width:min(330px,calc(100vw - 16px));max-height:calc(100% - 270px);overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;z-index:7;touch-action:pan-y;font-size:12px}
+#tune h3{margin:8px 0 2px;font-size:12px;color:var(--hud);font-weight:700}
+#tune .row{display:grid;grid-template-columns:minmax(0,1fr) 46px;gap:2px 8px;align-items:center;margin:4px 0}
+#tune label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tune output{text-align:right;font:12px ui-monospace,Menlo,monospace;color:var(--acc)}
+#tune input[type=range]{grid-column:1/3;width:100%;accent-color:var(--hud);height:22px}
+#tune .btns{display:flex;gap:8px;margin-top:8px}
+#tune button{flex:1;padding:8px;border-radius:6px;border:1px solid var(--line);background:#0d1d33;color:var(--ink);font-size:13px}
+#tune .note{opacity:.75;margin:4px 0 0}
+#padZone{position:fixed;left:0;right:0;bottom:0;height:42%;z-index:3;touch-action:none}
+#pad{position:fixed;left:50%;bottom:calc(36px + env(safe-area-inset-bottom,0px));width:150px;height:150px;margin-left:-75px;border-radius:50%;border:2px solid var(--line);background:radial-gradient(circle,rgba(95,227,255,.10) 0,rgba(95,227,255,.04) 60%,rgba(0,0,0,0) 72%);z-index:4;pointer-events:none;transition:opacity .2s}
+#pad::before,#pad::after{content:"";position:absolute;background:var(--line);opacity:.5}
+#pad::before{left:50%;top:12px;bottom:12px;width:1px}
+#pad::after{top:50%;left:12px;right:12px;height:1px}
+#pad.active{transition:none;border-color:var(--hud)}
+#knob{position:absolute;left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;background:radial-gradient(circle at 40% 35%,#9ff0ff,#2a8fb0 70%);box-shadow:0 0 14px rgba(95,227,255,.5);border:2px solid #c8f7ff}
+#hint{position:fixed;left:calc(10px + env(safe-area-inset-left,0px));bottom:calc(8px + env(safe-area-inset-bottom,0px));font-size:12px;opacity:.75;z-index:4;pointer-events:none;max-width:46vw}
+#flash{position:fixed;left:50%;top:32%;transform:translateX(-50%);font:800 22px/1 system-ui,sans-serif;letter-spacing:.04em;color:var(--acc);text-shadow:0 0 12px rgba(255,138,42,.8);opacity:0;pointer-events:none;z-index:6;white-space:nowrap}
+@media (max-width:600px){#hint{display:none}}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="debug"></div>
+<canvas id="radar" width="168" height="168"></canvas>
+<button id="gear" aria-label="パラメータ調整">⚙</button>
+<div id="tune" hidden></div>
+<div id="padZone"></div>
+<div id="pad"><div id="knob"></div></div>
+<div id="hint">WASD 移動 / Shift ブースト<br>Space 長押し: ジャンプ / 短押し: クイックターン</div>
+<div id="flash">QUICK TURN</div>
+
+<script src="vendor/three.min.js"></script>
+<script>
+(function(){
+'use strict';
+const DEG = Math.PI/180;
+const wrap = a => { while(a > Math.PI) a -= 2*Math.PI; while(a < -Math.PI) a += 2*Math.PI; return a; };
+const damp = (k, dt) => 1 - Math.exp(-k*dt);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/* ================= Parameters ================= */
+const PARAM_DEFS = [
+  ['移動', [
+    ['maxSpeed','最高速度',4,40,0.5,16],
+    ['accel','加速度',5,150,1,34],
+    ['brake','制動力(逆入力)',5,200,1,70],
+    ['friction','滑走減速(入力なし)',1,80,1,12],
+    ['turnSpeed','旋回速度(°/s)',60,1440,10,480],
+  ]],
+  ['ブースト', [
+    ['boostSpeed','ブースト最高速度',10,80,1,36],
+    ['boostAccel','ブースト加速度',10,250,1,80],
+    ['boostDecay','解除後の減速',1,80,1,14],
+  ]],
+  ['ジャンプ', [
+    ['jumpHeight','ジャンプ高度',1,25,0.5,7],
+    ['gravity','重力',5,90,1,28],
+    ['airControl','空中制御率',0,1,0.05,0.55],
+    ['airTurn','空中旋回率',0,1,0.05,0.7],
+    ['landLag','着地硬直(s)',0,0.5,0.01,0.12],
+  ]],
+  ['クイックターン', [
+    ['qtWindow','受付時間(s)',0.04,0.4,0.01,0.13],
+    ['qtDuration','旋回時間(s)',0,0.4,0.01,0.07],
+    ['qtSpeedKeep','旋回時の速度維持率',0,1,0.05,0.35],
+    ['qtCamFollow','旋回時カメラ追従',5,80,1,30],
+  ]],
+  ['カメラ', [
+    ['camDist','カメラ距離',4,25,0.5,12.5],
+    ['camHeight','カメラ高さ',0.5,12,0.1,5],
+    ['camFollow','向き追従速度',0.5,20,0.1,4.5],
+    ['camPosFollow','位置追従速度',1,30,0.5,10],
+    ['camLookAhead','注視点の前方オフセット',0,8,0.1,3],
+  ]],
+];
+const DEFAULTS = {};
+PARAM_DEFS.forEach(([,list]) => list.forEach(d => DEFAULTS[d[0]] = d[5]));
+const P = Object.assign({}, DEFAULTS);
+const STORE_KEY = 'robot-duel-prototype-params';
+try { Object.assign(P, JSON.parse(localStorage.getItem(STORE_KEY) || '{}')); } catch(e) {}
+const saveParams = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(P)); } catch(e) {} };
+
+/* ================= Renderer / Scene ================= */
+const canvas = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1426);
+scene.fog = new THREE.Fog(0x0b1426, 60, 170);
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 400);
+
+scene.add(new THREE.HemisphereLight(0x9fc8ff, 0x1a1f2a, 0.75));
+const sun = new THREE.DirectionalLight(0xffffff, 0.9);
+sun.position.set(18, 30, 10);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, {left:-20, right:20, top:20, bottom:-20, near:1, far:80});
+scene.add(sun, sun.target);
+
+/* ----- Arena ----- */
+const ARENA = 70; // half size
+(function buildArena(){
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(ARENA*2, ARENA*2),
+    new THREE.MeshStandardMaterial({color:0x1a2740, roughness:0.95, metalness:0.05}));
+  ground.rotation.x = -Math.PI/2; ground.receiveShadow = true; scene.add(ground);
+  const g1 = new THREE.GridHelper(ARENA*2, 70, 0x2f5f8a, 0x24405f); g1.position.y = 0.01; scene.add(g1);
+  const g2 = new THREE.GridHelper(ARENA*2, 7, 0x5fe3ff, 0x5fe3ff); g2.position.y = 0.02;
+  g2.material.transparent = true; g2.material.opacity = 0.45; scene.add(g2);
+  // centre circle
+  const ring = new THREE.Mesh(new THREE.RingGeometry(11.6, 12, 64), new THREE.MeshBasicMaterial({color:0x5fe3ff, transparent:true, opacity:0.5}));
+  ring.rotation.x = -Math.PI/2; ring.position.y = 0.03; scene.add(ring);
+  // walls
+  const wallMat = new THREE.MeshStandardMaterial({color:0x22324d, roughness:0.7, metalness:0.3});
+  const edgeMat = new THREE.MeshBasicMaterial({color:0xff8a2a});
+  for (let i = 0; i < 4; i++) {
+    const w = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(ARENA*2 + 2, 3, 1), wallMat);
+    body.position.y = 1.5; body.receiveShadow = true; w.add(body);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(ARENA*2 + 2, 0.18, 1.04), edgeMat);
+    stripe.position.y = 3; w.add(stripe);
+    w.rotation.y = i*Math.PI/2;
+    w.position.set(Math.sin(i*Math.PI/2)*(ARENA+0.5), 0, Math.cos(i*Math.PI/2)*(ARENA+0.5));
+    scene.add(w);
+  }
+  // corner towers & distant blocks for parallax
+  const towerMat = new THREE.MeshStandardMaterial({color:0x2a3c5c, roughness:0.8});
+  [[1,1],[1,-1],[-1,1],[-1,-1]].forEach(([sx,sz]) => {
+    const t = new THREE.Mesh(new THREE.BoxGeometry(5, 16, 5), towerMat);
+    t.position.set(sx*(ARENA+3), 8, sz*(ARENA+3)); scene.add(t);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.4, 5.2), new THREE.MeshBasicMaterial({color:0x5fe3ff}));
+    lamp.position.set(sx*(ARENA+3), 16.2, sz*(ARENA+3)); scene.add(lamp);
+  });
+  let s = 7;
+  const rnd = () => (s = s*16807 % 2147483647) / 2147483647;
+  const farMat = new THREE.MeshBasicMaterial({color:0x13213a});
+  for (let i = 0; i < 40; i++) {
+    const a = rnd()*Math.PI*2, r = 120 + rnd()*60, h = 10 + rnd()*40;
+    const b = new THREE.Mesh(new THREE.BoxGeometry(8 + rnd()*14, h, 8 + rnd()*14), farMat);
+    b.position.set(Math.sin(a)*r, h/2, Math.cos(a)*r); scene.add(b);
+  }
+  // obstacle-free pillars as speed reference (decorative, no collision)
+  const pMat = new THREE.MeshStandardMaterial({color:0x3a557d, roughness:0.6, metalness:0.2});
+  [[-30,-20],[32,-28],[-36,34],[38,30],[0,-50],[-55,0],[55,4]].forEach(([x,z]) => {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.8, 6, 8), pMat);
+    p.position.set(x, 3, z); p.castShadow = true; p.receiveShadow = true; scene.add(p);
+  });
+})();
+
+/* ================= Robot model ================= */
+function makeMech(main, accent, visorColor){
+  const M = c => new THREE.MeshStandardMaterial({color:c, roughness:0.55, metalness:0.35});
+  const mMain = M(main), mAcc = M(accent), mDark = M(0x2b3140), mJoint = M(0x55606f);
+  const visor = new THREE.MeshBasicMaterial({color:visorColor});
+  const box = (w,h,d,mat,x=0,y=0,z=0,parent) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat);
+    m.position.set(x,y,z); m.castShadow = true; m.receiveShadow = true;
+    if (parent) parent.add(m); return m;
+  };
+  const root = new THREE.Group();
+  const body = new THREE.Group(); root.add(body);       // lean / crouch target
+  const hips = new THREE.Group(); hips.position.y = 2.2; body.add(hips);
+  box(1.2,0.5,0.85,mDark,0,0,0,hips);
+  const legs = [];
+  [-1,1].forEach(side => {
+    const hip = new THREE.Group(); hip.position.set(side*0.48,-0.05,0); hips.add(hip);
+    box(0.5,1.0,0.6,mMain,0,-0.5,0,hip);
+    const knee = new THREE.Group(); knee.position.y = -1.0; hip.add(knee);
+    box(0.42,0.3,0.45,mJoint,0,0,0.05,knee);
+    box(0.56,1.0,0.66,mMain,0,-0.5,0,knee);
+    box(0.5,0.35,0.15,mAcc,0,-0.3,0.36,knee);           // shin guard (front)
+    box(0.64,0.24,1.1,mDark,0,-1.03,0.18,knee);         // foot, toe forward
+    legs.push({hip, knee});
+  });
+  const torso = new THREE.Group(); torso.position.y = 0.95; hips.add(torso);
+  box(1.7,1.3,1.05,mMain,0,0,0,torso);
+  box(1.1,0.7,0.12,mAcc,0,0.15,0.56,torso);              // chest plate (front)
+  box(0.5,0.25,0.14,visor,0,-0.35,0.56,torso);           // front intake glow
+  const pack = box(1.2,1.1,0.55,mDark,0,0.05,-0.78,torso); // backpack
+  const flames = [];
+  [-0.35,0.35].forEach(x => {
+    const n = new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.28,0.4,10), mJoint);
+    n.rotation.x = Math.PI/2; n.position.set(x,-0.1,-0.28); pack.add(n);
+    const f = new THREE.Mesh(new THREE.ConeGeometry(0.2,1.2,10), new THREE.MeshBasicMaterial({color:0xffb050, transparent:true, opacity:0.85}));
+    f.rotation.x = -Math.PI/2; f.position.set(x,-0.1,-0.95); pack.add(f); flames.push(f);
+  });
+  const head = new THREE.Group(); head.position.y = 0.95; torso.add(head);
+  box(0.62,0.52,0.62,mMain,0,0,0,head);
+  box(0.54,0.14,0.06,visor,0,0.04,0.32,head);            // visor (front)
+  box(0.7,0.12,0.4,mAcc,0,0.3,-0.05,head);               // crest
+  [-1,1].forEach(s => { const a = box(0.06,0.5,0.06,mAcc,s*0.18,0.5,0.22,head); a.rotation.z = -s*0.45; });
+  const arms = [];
+  [-1,1].forEach(side => {
+    const sh = new THREE.Group(); sh.position.set(side*1.12,0.35,0); torso.add(sh);
+    box(0.62,0.55,0.8,mAcc,0,0.05,0,sh);
+    box(0.42,0.85,0.48,mMain,0,-0.65,0,sh);
+    const elbow = new THREE.Group(); elbow.position.y = -1.1; sh.add(elbow);
+    box(0.48,0.8,0.54,mMain,0,-0.35,0.05,elbow);
+    box(0.36,0.3,0.36,mDark,0,-0.85,0.08,elbow);
+    arms.push({sh, elbow});
+  });
+  return {root, body, hips, torso, head, legs, arms, flames, phase:0, lean:0, roll:0, crouch:0};
+}
+
+const player = makeMech(0xe8edf5, 0x2f7bff, 0x5fe3ff);
+const dummy = makeMech(0x6a2a34, 0xff8a2a, 0xffe14a);
+scene.add(player.root, dummy.root);
+
+/* landing dust ring */
+const dust = new THREE.Mesh(new THREE.RingGeometry(0.6, 1.0, 32), new THREE.MeshBasicMaterial({color:0xcfe9ff, transparent:true, opacity:0, side:THREE.DoubleSide}));
+dust.rotation.x = -Math.PI/2; dust.position.y = 0.05; scene.add(dust);
+let dustT = 1;
+
+/* ================= Input ================= */
+const Input = (() => {
+  const keys = {};
+  let jumpPressed = false;
+  const pad = {x:0, y:0, active:false, id:null, bx:0, by:0};
+  const padEl = document.getElementById('pad'), knob = document.getElementById('knob'), zone = document.getElementById('padZone');
+  const RADIUS = 62, DEAD = 0.12;
+  addEventListener('keydown', e => {
+    if (e.code === 'Space') { if (!keys.Space) jumpPressed = true; e.preventDefault(); }
+    keys[e.code] = true;
+  });
+  addEventListener('keyup', e => { keys[e.code] = false; });
+  addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+
+  function homeCenter(){ const r = padEl.getBoundingClientRect(); return {x:r.left + r.width/2, y:r.top + r.height/2}; }
+  function placePad(cx, cy){ padEl.style.left = cx + 'px'; padEl.style.top = cy + 'px'; padEl.style.bottom = 'auto'; padEl.style.marginLeft = '-75px'; padEl.style.marginTop = '-75px'; }
+  function resetPad(){ padEl.style.left = ''; padEl.style.top = ''; padEl.style.bottom = ''; padEl.style.marginTop = ''; padEl.classList.remove('active'); knob.style.transform = ''; }
+  function setKnob(dx, dy){ knob.style.transform = `translate(${dx}px,${dy}px)`; }
+  zone.addEventListener('pointerdown', e => {
+    if (pad.active) return;
+    e.preventDefault();
+    pad.active = true; pad.id = e.pointerId;
+    // floating pad: the touch point becomes the pad centre (kept fully on-screen)
+    const cx = clamp(e.clientX, 85, innerWidth - 85), cy = clamp(e.clientY, innerHeight*0.58 + 0, innerHeight - 85);
+    const home = homeCenter();
+    const useHome = Math.hypot(e.clientX - home.x, e.clientY - home.y) < 75;
+    const c = useHome ? home : {x:cx, y:cy};
+    pad.bx = c.x; pad.by = c.y;
+    if (!useHome) placePad(c.x, c.y);
+    padEl.classList.add('active');
+    try { zone.setPointerCapture(e.pointerId); } catch(_) {}
+    move(e);
+  });
+  function move(e){
+    if (!pad.active || e.pointerId !== pad.id) return;
+    let dx = e.clientX - pad.bx, dy = e.clientY - pad.by;
+    const len = Math.hypot(dx, dy);
+    if (len > RADIUS) { dx *= RADIUS/len; dy *= RADIUS/len; }
+    setKnob(dx, dy);
+    let m = Math.min(len, RADIUS)/RADIUS;
+    if (m < DEAD) { pad.x = pad.y = 0; return; }
+    const k = ((m - DEAD)/(1 - DEAD))/m;
+    pad.x = dx/RADIUS*k; pad.y = -dy/RADIUS*k;
+  }
+  function end(e){
+    if (e.pointerId !== pad.id) return;
+    pad.active = false; pad.id = null; pad.x = pad.y = 0; resetPad();
+  }
+  zone.addEventListener('pointermove', move);
+  zone.addEventListener('pointerup', end);
+  zone.addEventListener('pointercancel', end);
+  zone.addEventListener('lostpointercapture', end);
+
+  return {
+    read(){
+      let x = 0, y = 0;
+      if (keys.KeyW || keys.ArrowUp) y += 1;
+      if (keys.KeyS || keys.ArrowDown) y -= 1;
+      if (keys.KeyD || keys.ArrowRight) x += 1;
+      if (keys.KeyA || keys.ArrowLeft) x -= 1;
+      if (x || y) { const l = Math.hypot(x, y); x /= l; y /= l; }
+      else { x = pad.x; y = pad.y; }
+      const mag = Math.min(1, Math.hypot(x, y));
+      const out = {x, y, mag, boost: !!(keys.ShiftLeft || keys.ShiftRight), jumpHeld: !!keys.Space, jumpPressed};
+      jumpPressed = false;
+      return out;
+    }
+  };
+})();
+
+/* ================= Mech controller (movement / turning / jump / boost) ================= */
+const mech = {x:0, y:0, z:0, vx:0, vz:0, vy:0, yaw:0, desiredYaw:0, moveDir:null,
+  jump:'接地', startupT:0, landT:0, boosting:false, refYaw:0, hadInput:false, accelFwd:0};
+const enemy = {x:0, z:32, yaw:Math.PI};
+
+const QuickTurn = {
+  state:'待機', t:0, from:0, delta:0, camBoostT:0, flashT:0, count:0,
+  start(){
+    const to = Math.atan2(enemy.x - mech.x, enemy.z - mech.z);
+    this.from = mech.yaw; this.delta = wrap(to - mech.yaw); this.t = 0;
+    this.state = '発動';
+    mech.vx *= P.qtSpeedKeep; mech.vz *= P.qtSpeedKeep;
+    mech.refYaw = to;          // stick reference re-anchored to the new facing
+    this.camBoostT = P.qtDuration + 0.35;
+    this.flashT = 0.6; this.count++;
+    if (P.qtDuration <= 0) { mech.yaw = wrap(to); this.state = '待機'; }
+  },
+  update(dt){
+    this.camBoostT = Math.max(0, this.camBoostT - dt);
+    this.flashT = Math.max(0, this.flashT - dt);
+    if (this.state !== '発動') return false;
+    this.t += dt;
+    const u = Math.min(1, this.t / P.qtDuration);
+    const e = 1 - Math.pow(1 - u, 3);
+    mech.yaw = wrap(this.from + this.delta*e);
+    if (u >= 1) this.state = '待機';
+    return true;
+  }
+};
+
+function updateMech(inp, dt, camYaw){
+  /* --- jump / quick-turn decision (jump cancel) --- */
+  if (inp.jumpPressed && mech.jump === '接地' && QuickTurn.state === '待機') { mech.jump = '踏切'; mech.startupT = 0; }
+  if (mech.jump === '踏切') {
+    mech.startupT += dt;
+    if (!inp.jumpHeld && mech.startupT <= P.qtWindow + 1e-6) {
+      mech.jump = '接地'; QuickTurn.start();            // jump cancelled -> quick turn
+    } else if (mech.startupT >= P.qtWindow) {
+      mech.jump = '上昇'; mech.vy = Math.sqrt(2*P.gravity*P.jumpHeight);
+    }
+  }
+  const turning = QuickTurn.update(dt);
+  const airborne = mech.jump === '上昇' || mech.jump === '下降';
+
+  /* --- input -> world direction (reference held while the stick is held) --- */
+  if (inp.mag > 0 && !mech.hadInput) mech.refYaw = camYaw;
+  mech.hadInput = inp.mag > 0;
+  let tx = 0, tz = 0;
+  if (inp.mag > 0) {
+    const R = mech.refYaw;
+    const fx = Math.sin(R), fz = Math.cos(R), rx = -Math.cos(R), rz = Math.sin(R);
+    const wx = fx*inp.y + rx*inp.x, wz = fz*inp.y + rz*inp.x;
+    mech.desiredYaw = Math.atan2(wx, wz);
+    /* --- turning toward input at turn speed --- */
+    if (!turning) {
+      const diff = wrap(mech.desiredYaw - mech.yaw);
+      const maxStep = P.turnSpeed*DEG*dt*(airborne ? P.airTurn : 1);
+      mech.yaw = wrap(mech.yaw + clamp(diff, -maxStep, maxStep));
+    }
+    /* thrust along the body's facing; little or none while still turning around */
+    const align = Math.max(0, Math.cos(wrap(mech.desiredYaw - mech.yaw)));
+    mech.boosting = inp.boost;
+    const top = (mech.boosting ? P.boostSpeed : P.maxSpeed) * inp.mag * align * align;
+    tx = Math.sin(mech.yaw)*top; tz = Math.cos(mech.yaw)*top;
+  } else {
+    mech.boosting = inp.boost && false;
+  }
+  if (mech.landT > 0) { mech.landT -= dt; tx = tz = 0; }
+
+  /* --- inertia: accelerate / brake / glide --- */
+  const sp = Math.hypot(mech.vx, mech.vz), tsp = Math.hypot(tx, tz);
+  const ctl = airborne ? P.airControl : 1;
+  let rate;
+  if (tsp === 0) rate = (sp > P.maxSpeed ? P.boostDecay : P.friction) * (airborne ? 0.35 : 1);
+  else {
+    const dot = (mech.vx*tx + mech.vz*tz) / ((sp || 1)*tsp);
+    if (sp > tsp && dot > 0.7) rate = sp > P.maxSpeed ? P.boostDecay : P.friction;    // overspeed (after boost) bleeds off gently
+    else if (dot < 0 && sp > 1) rate = P.brake;                                       // reverse input -> braking
+    else rate = mech.boosting ? P.boostAccel : P.accel;
+    rate *= ctl;
+  }
+  const dx = tx - mech.vx, dz = tz - mech.vz, dl = Math.hypot(dx, dz), step = rate*dt;
+  const pvx = mech.vx, pvz = mech.vz;
+  if (dl <= step || dl === 0) { mech.vx = tx; mech.vz = tz; } else { mech.vx += dx/dl*step; mech.vz += dz/dl*step; }
+  // forward acceleration (for body lean)
+  mech.accelFwd = ((mech.vx - pvx)*Math.sin(mech.yaw) + (mech.vz - pvz)*Math.cos(mech.yaw)) / Math.max(dt, 1e-4);
+
+  mech.x += mech.vx*dt; mech.z += mech.vz*dt;
+  const lim = ARENA - 2;
+  if (Math.abs(mech.x) > lim) { mech.x = Math.sign(mech.x)*lim; mech.vx = 0; }
+  if (Math.abs(mech.z) > lim) { mech.z = Math.sign(mech.z)*lim; mech.vz = 0; }
+
+  /* --- vertical --- */
+  if (airborne) {
+    mech.vy -= P.gravity*dt;
+    mech.y += mech.vy*dt;
+    mech.jump = mech.vy > 0 ? '上昇' : '下降';
+    if (mech.y <= 0) {
+      const impact = clamp(-mech.vy / Math.sqrt(2*P.gravity*Math.max(P.jumpHeight, 1)), 0.3, 1.3);
+      mech.y = 0; mech.vy = 0; mech.jump = '着地';
+      mech.landT = P.landLag*impact;
+      player.crouch = 0.55*impact;
+      mech.vx *= 0.85; mech.vz *= 0.85;
+      CameraRig.shake = 0.35*impact;
+      dustT = 0; dust.position.x = mech.x; dust.position.z = mech.z;
+    }
+  } else if (mech.jump === '着地' && mech.landT <= 0) mech.jump = '接地';
+  const spd = Math.hypot(mech.vx, mech.vz);
+  mech.moveDir = spd > 0.3 ? Math.atan2(mech.vx, mech.vz) : null;
+}
+
+/* ================= Camera rig ================= */
+const CameraRig = {
+  yaw:0, fx:0, fz:0, fy:0, shake:0,
+  update(dt){
+    const k = QuickTurn.camBoostT > 0 ? P.qtCamFollow : P.camFollow;
+    this.yaw = wrap(this.yaw + wrap(mech.yaw - this.yaw)*damp(k, dt));
+    const pk = damp(P.camPosFollow, dt);
+    this.fx += (mech.x - this.fx)*pk; this.fz += (mech.z - this.fz)*pk;
+    this.fy += (mech.y - this.fy)*damp(P.camPosFollow*0.6, dt);
+    // keep the mech in frame: limit how far the focus may lag behind
+    const lx = this.fx - mech.x, lz = this.fz - mech.z, ll = Math.hypot(lx, lz), maxLag = 3;
+    if (ll > maxLag) { this.fx = mech.x + lx/ll*maxLag; this.fz = mech.z + lz/ll*maxLag; }
+    if (this.fy < mech.y - 4) this.fy = mech.y - 4;
+    if (this.fy > mech.y + 2) this.fy = mech.y + 2;
+    const sx = Math.sin(this.yaw), sz = Math.cos(this.yaw);
+    let cx = this.fx - sx*P.camDist, cz = this.fz - sz*P.camDist, cy = this.fy + P.camHeight;
+    this.shake = Math.max(0, this.shake - dt*1.6);
+    if (this.shake > 0) { const a = this.shake*this.shake; cx += (Math.random() - 0.5)*a; cy += (Math.random() - 0.5)*a; cz += (Math.random() - 0.5)*a; }
+    camera.position.set(cx, Math.max(0.6, cy), cz);
+    camera.lookAt(this.fx + sx*P.camLookAhead, this.fy + 2.4, this.fz + sz*P.camLookAhead);
+  }
+};
+
+/* ================= Animation ================= */
+function animateMech(m, dt, speed, maxSp, accelFwd, airborne, boosting, crouchAdd){
+  const t = clamp(speed / Math.max(maxSp, 1), 0, 1.6);
+  m.phase += dt*(3 + speed*0.55);
+  const swing = airborne ? 0 : Math.sin(m.phase)*0.75*Math.min(t, 1);
+  m.legs[0].hip.rotation.x = swing; m.legs[1].hip.rotation.x = -swing;
+  const kneeBase = airborne ? 0.5 : 0;
+  m.legs[0].knee.rotation.x = kneeBase + Math.max(0, -Math.sin(m.phase))*0.9*Math.min(t, 1);
+  m.legs[1].knee.rotation.x = kneeBase + Math.max(0, Math.sin(m.phase))*0.9*Math.min(t, 1);
+  if (airborne) { m.legs[0].hip.rotation.x = -0.35; m.legs[1].hip.rotation.x = 0.1; }
+  m.arms[0].sh.rotation.x = -swing*0.6 - (boosting ? 0.3 : 0); m.arms[1].sh.rotation.x = swing*0.6 - (boosting ? 0.3 : 0);
+  m.arms[0].elbow.rotation.x = -0.35; m.arms[1].elbow.rotation.x = -0.35;
+  m.arms[0].sh.rotation.z = -0.08; m.arms[1].sh.rotation.z = 0.08;
+  // lean with speed and acceleration (mass feel)
+  const targetLean = clamp(t*0.22 + accelFwd*0.006, -0.3, 0.45);
+  m.lean += (targetLean - m.lean)*damp(8, dt);
+  m.body.rotation.x = m.lean;
+  m.crouch = Math.max(0, m.crouch - dt*3);
+  const c = m.crouch + crouchAdd;
+  m.body.position.y = -c*0.7 + (airborne ? 0 : Math.abs(Math.sin(m.phase))*0.08*Math.min(t, 1));
+  m.legs.forEach(l => { l.knee.rotation.x += c*1.2; l.hip.rotation.x -= c*0.6; });
+  const fl = boosting ? 1.4 + Math.random()*0.5 : (airborne ? 0.7 : 0.25 + Math.random()*0.1);
+  m.flames.forEach(f => { f.scale.set(1, fl, 1); f.position.z = -0.4 - 0.55*fl; f.material.opacity = boosting ? 0.95 : 0.6; });
+}
+
+/* ================= HUD: debug / radar / flash ================= */
+const dbgEl = document.getElementById('debug');
+const radar = document.getElementById('radar'), rctx = radar.getContext('2d');
+const flashEl = document.getElementById('flash');
+const deg = a => ((Math.round(a/DEG) % 360) + 360) % 360;
+let dbgTimer = 0;
+function updateHud(dt){
+  dbgTimer -= dt;
+  if (dbgTimer <= 0) {
+    dbgTimer = 0.08;
+    const sp = Math.hypot(mech.vx, mech.vz);
+    const rel = wrap(Math.atan2(enemy.x - mech.x, enemy.z - mech.z) - mech.yaw);
+    const on = (v, s) => v ? `<span class="on">${s}</span>` : s;
+    dbgEl.innerHTML =
+      `<b>速度</b>${sp.toFixed(1)} m/s (${(sp*3.6).toFixed(0)} km/h)<br>` +
+      `<b>機体向き</b>${deg(mech.yaw)}°<br>` +
+      `<b>移動方向</b>${mech.moveDir === null ? '—' : deg(mech.moveDir) + '°'}<br>` +
+      `<b>ジャンプ</b>${on(mech.jump !== '接地', mech.jump)} ${mech.y > 0.01 ? 'H ' + mech.y.toFixed(1) : ''}<br>` +
+      `<b>ブースト</b>${on(mech.boosting, mech.boosting ? 'ON' : 'OFF')}<br>` +
+      `<b>QT</b>${on(QuickTurn.state === '発動' || QuickTurn.flashT > 0.3, QuickTurn.state === '発動' ? '発動中' : (mech.jump === '踏切' ? '受付中' : '待機'))} (${QuickTurn.count})<br>` +
+      `<b>敵方位</b>${rel >= 0 ? '左' : '右'} ${Math.abs(Math.round(rel/DEG))}°`;
+  }
+  // radar: up = camera forward
+  const W = radar.width, H = radar.height, cx = W/2, cy = H/2, R = W/2 - 6, range = 70;
+  rctx.clearRect(0, 0, W, H);
+  rctx.fillStyle = 'rgba(8,16,32,.78)'; rctx.strokeStyle = 'rgba(95,227,255,.5)'; rctx.lineWidth = 2;
+  rctx.beginPath(); rctx.arc(cx, cy, R, 0, Math.PI*2); rctx.fill(); rctx.stroke();
+  rctx.beginPath(); rctx.arc(cx, cy, R/2, 0, Math.PI*2); rctx.stroke();
+  const toScreen = (wx, wz) => {
+    const dx = wx - mech.x, dz = wz - mech.z, a = -CameraRig.yaw;
+    const lx = dx*Math.cos(a) + dz*Math.sin(a), lz = -dx*Math.sin(a) + dz*Math.cos(a);
+    // lx: world-right? convert so camera-right is screen right
+    let sx = -lx/range*R, sy = -lz/range*R;
+    const l = Math.hypot(sx, sy); if (l > R - 6) { sx *= (R - 6)/l; sy *= (R - 6)/l; }
+    return [cx + sx, cy + sy];
+  };
+  const [ex, ey] = toScreen(enemy.x, enemy.z);
+  rctx.fillStyle = '#ff8a2a'; rctx.beginPath(); rctx.arc(ex, ey, 7, 0, Math.PI*2); rctx.fill();
+  // player arrow (facing relative to camera)
+  const fa = wrap(mech.yaw - CameraRig.yaw);
+  rctx.save(); rctx.translate(cx, cy); rctx.rotate(-fa);
+  rctx.fillStyle = '#5fe3ff'; rctx.beginPath(); rctx.moveTo(0, -12); rctx.lineTo(8, 9); rctx.lineTo(0, 4); rctx.lineTo(-8, 9); rctx.closePath(); rctx.fill();
+  rctx.restore();
+  flashEl.style.opacity = QuickTurn.flashT > 0 ? Math.min(1, QuickTurn.flashT*3) : 0;
+}
+
+/* ================= Tuning panel ================= */
+(function buildTuner(){
+  const panel = document.getElementById('tune'), gear = document.getElementById('gear');
+  let html = '';
+  PARAM_DEFS.forEach(([group, list]) => {
+    html += `<h3>${group}</h3>`;
+    list.forEach(([key, label, min, max, step]) => {
+      html += `<div class="row"><label for="p_${key}">${label}</label><output id="o_${key}"></output>` +
+        `<input type="range" id="p_${key}" data-k="${key}" min="${min}" max="${max}" step="${step}"></div>`;
+    });
+  });
+  html += `<p class="note" id="airtime"></p><div class="btns"><button id="pReset">初期値に戻す</button><button id="pClose">閉じる</button></div>`;
+  panel.innerHTML = html;
+  const fmt = v => (Math.abs(v) < 10 && v % 1 !== 0) ? (+v).toFixed(2) : String(+v);
+  const sync = () => {
+    panel.querySelectorAll('input[type=range]').forEach(inp => { inp.value = P[inp.dataset.k]; document.getElementById('o_' + inp.dataset.k).textContent = fmt(P[inp.dataset.k]); });
+    const v = Math.sqrt(2*P.gravity*P.jumpHeight);
+    document.getElementById('airtime').textContent = `滞空時間(算出): ${(2*v/P.gravity).toFixed(2)} 秒`;
+  };
+  panel.addEventListener('input', e => {
+    const k = e.target.dataset && e.target.dataset.k; if (!k) return;
+    P[k] = parseFloat(e.target.value); saveParams(); sync();
+  });
+  document.getElementById('pReset').onclick = () => { Object.assign(P, DEFAULTS); saveParams(); sync(); };
+  document.getElementById('pClose').onclick = () => { panel.hidden = true; };
+  gear.onclick = () => { panel.hidden = !panel.hidden; };
+  ['pointerdown','touchstart'].forEach(t => panel.addEventListener(t, e => e.stopPropagation(), {passive:true}));
+  sync();
+})();
+if (!matchMedia('(pointer:fine)').matches) document.getElementById('hint').hidden = true;
+
+/* ================= Resize / Loop ================= */
+function resize(){
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w/h;
+  camera.fov = w < h ? 68 : 55;   // a bit wider in portrait
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+// initial pose: facing the dummy, camera already behind
+mech.yaw = 0; CameraRig.yaw = 0;
+dummy.root.position.set(enemy.x, 0, enemy.z); dummy.root.rotation.y = enemy.yaw;
+
+let last = performance.now();
+function frame(now){
+  const dt = clamp((now - last)/1000, 0, 0.05); last = now;
+  const inp = Input.read();
+  updateMech(inp, dt, CameraRig.yaw);
+  const airborne = mech.jump === '上昇' || mech.jump === '下降';
+  player.root.position.set(mech.x, mech.y, mech.z);
+  player.root.rotation.y = mech.yaw;
+  animateMech(player, dt, Math.hypot(mech.vx, mech.vz), P.maxSpeed, mech.accelFwd, airborne, mech.boosting, mech.jump === '踏切' ? 0.25 : 0);
+  // dummy: idle, slowly keeps facing the player
+  const dy = wrap(Math.atan2(mech.x - enemy.x, mech.z - enemy.z) - enemy.yaw);
+  enemy.yaw = wrap(enemy.yaw + clamp(dy, -0.6*dt, 0.6*dt));
+  dummy.root.rotation.y = enemy.yaw;
+  animateMech(dummy, dt, 0, 1, 0, false, false, 0);
+  dummy.body.position.y += Math.sin(now/600)*0.04;
+  CameraRig.update(dt);
+  sun.position.set(mech.x + 18, 30, mech.z + 10); sun.target.position.set(mech.x, 0, mech.z);
+  if (dustT < 1) { dustT += dt*2.2; const s = 1 + dustT*4; dust.scale.set(s, s, 1); dust.material.opacity = 0.7*(1 - dustT); } else dust.material.opacity = 0;
+  updateHud(dt);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+CameraRig.fx = mech.x; CameraRig.fz = mech.z;
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

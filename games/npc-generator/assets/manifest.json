@@ -1,0 +1,245 @@
+{
+  "generated": "2026-12-01",
+  "title": "NPC GENERATOR",
+  "rig": "rig.json",
+  "tabs": [
+    "FACE",
+    "HAIR",
+    "BODY",
+    "CLOTHES",
+    "COLOR"
+  ],
+  "categories": [
+    {
+      "id": "body",
+      "label": "体格",
+      "tab": "BODY",
+      "dir": "body",
+      "mesh": "Body_Mesh"
+    },
+    {
+      "id": "head",
+      "label": "頭部",
+      "tab": "FACE",
+      "dir": "heads",
+      "mesh": "Head_Mesh"
+    },
+    {
+      "id": "eyes",
+      "label": "目",
+      "tab": "FACE",
+      "dir": "eyes",
+      "mesh": "Eye_Mesh"
+    },
+    {
+      "id": "brows",
+      "label": "眉",
+      "tab": "FACE",
+      "dir": "brows",
+      "mesh": "Brow_Mesh"
+    },
+    {
+      "id": "hair",
+      "label": "髪型",
+      "tab": "HAIR",
+      "dir": "hair",
+      "mesh": "Hair_Mesh"
+    },
+    {
+      "id": "clothes",
+      "label": "衣装",
+      "tab": "CLOTHES",
+      "dir": "clothes",
+      "mesh": "Clothing_Mesh"
+    },
+    {
+      "id": "accessory",
+      "label": "アクセサリー",
+      "tab": "CLOTHES",
+      "dir": "accessories",
+      "mesh": "Accessories",
+      "optional": true
+    }
+  ],
+  "colors": {
+    "skinColor": {
+      "label": "肌色",
+      "materials": [
+        "Skin"
+      ],
+      "options": [
+        "#F3CFAE",
+        "#E8B995",
+        "#B77B55"
+      ]
+    },
+    "hairColor": {
+      "label": "髪色",
+      "materials": [
+        "Hair"
+      ],
+      "options": [
+        "#563B2B",
+        "#2B2220",
+        "#D9B66E",
+        "#B4553A"
+      ]
+    },
+    "eyeColor": {
+      "label": "瞳の色",
+      "materials": [
+        "Iris"
+      ],
+      "options": [
+        "#4A3326",
+        "#2E5A8C",
+        "#3E7A4A"
+      ]
+    },
+    "clothColor": {
+      "label": "服の色",
+      "materials": [
+        "Cloth_Main"
+      ],
+      "options": [
+        "#4F7FB8",
+        "#5E8A47",
+        "#B5503F",
+        "#C9A14E",
+        "#7A5C9A"
+      ]
+    }
+  },
+  "parts": {
+    "body": [
+      {
+        "id": "body_01",
+        "name": "標準",
+        "file": "body/body_01.glb",
+        "fit": {}
+      },
+      {
+        "id": "body_02",
+        "name": "がっしり",
+        "file": "body/body_02.glb",
+        "fit": {
+          "Stout": 1
+        }
+      }
+    ],
+    "head": [
+      {
+        "id": "head_01",
+        "name": "まる顔",
+        "file": "heads/head_01.glb"
+      },
+      {
+        "id": "head_02",
+        "name": "面長",
+        "file": "heads/head_02.glb"
+      },
+      {
+        "id": "head_03",
+        "name": "角あご",
+        "file": "heads/head_03.glb"
+      }
+    ],
+    "eyes": [
+      {
+        "id": "eyes_01",
+        "name": "ぱっちり",
+        "file": "eyes/eyes_01.glb"
+      },
+      {
+        "id": "eyes_02",
+        "name": "きりっと",
+        "file": "eyes/eyes_02.glb"
+      },
+      {
+        "id": "eyes_03",
+        "name": "つぶら",
+        "file": "eyes/eyes_03.glb"
+      }
+    ],
+    "brows": [
+      {
+        "id": "brows_01",
+        "name": "太眉",
+        "file": "brows/brows_01.glb"
+      },
+      {
+        "id": "brows_02",
+        "name": "細眉",
+        "file": "brows/brows_02.glb"
+      }
+    ],
+    "hair": [
+      {
+        "id": "hair_01",
+        "name": "ショート",
+        "file": "hair/hair_01.glb"
+      },
+      {
+        "id": "hair_02",
+        "name": "ポニーテール",
+        "file": "hair/hair_02.glb"
+      },
+      {
+        "id": "hair_03",
+        "name": "ボブ＋おだんご",
+        "file": "hair/hair_03.glb"
+      }
+    ],
+    "clothes": [
+      {
+        "id": "clothes_01",
+        "name": "旅人のチュニック",
+        "file": "clothes/clothes_01.glb",
+        "morphs": [
+          "Stout"
+        ]
+      },
+      {
+        "id": "clothes_02",
+        "name": "村娘のワンピース",
+        "file": "clothes/clothes_02.glb",
+        "morphs": [
+          "Stout"
+        ]
+      },
+      {
+        "id": "clothes_03",
+        "name": "農夫のオーバーオール",
+        "file": "clothes/clothes_03.glb",
+        "morphs": [
+          "Stout"
+        ]
+      }
+    ],
+    "accessory": [
+      {
+        "id": "none",
+        "name": "なし",
+        "file": null
+      },
+      {
+        "id": "acc_01",
+        "name": "バンダナ",
+        "file": "accessories/acc_01.glb",
+        "excludes": {
+          "hair": [
+            "hair_03"
+          ]
+        }
+      },
+      {
+        "id": "acc_02",
+        "name": "マフラー",
+        "file": "accessories/acc_02.glb",
+        "morphs": [
+          "Stout"
+        ]
+      }
+    ]
+  }
+}
