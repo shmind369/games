@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Monster Generator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: a night-time discovery workshop, curious and a little eerie but friendly
+   IDEA a specimen stand under a spotlight: the creature stands on a glowing ring, the interface is the field notebook
+   PICTURE the live 3D monster, animated, full body, centred
+   COLOUR deep indigo ground and panels, lilac ink, acid lime as the single sharp accent, hot orange for the roll button
+   TYPE M PLUS Rounded 1c throughout, tabular figures for IDs
+   LAYOUT portrait: header / preview / motion + tabs / option panel / action bar; wide screens put the panel beside the preview */
+:root{color-scheme:dark;--bg:#14112b;--panel:#1d1940;--panel2:#262152;--ink:#eee9ff;--sub:#a49cc9;--line:#3a3470;--pri:#b6f25c;--pri-ink:#17230a;--hot:#ff8a3d;--chip:#2a2559;--sel:#3b4a2a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 "M PLUS Rounded 1c",system-ui,"Hiragino Maru Gothic ProN",sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,input,select,textarea{font:inherit;color:inherit}
+#app{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto auto;grid-template-areas:"head" "view" "tabs" "panel" "act"}
+header{grid-area:head;display:flex;align-items:center;gap:10px;padding:calc(8px + env(safe-area-inset-top,0px)) max(14px,env(safe-area-inset-right,0px)) 8px max(14px,env(safe-area-inset-left,0px));background:var(--panel);border-bottom:1px solid var(--line)}
+header h1{margin:0;font-size:15px;font-weight:800;letter-spacing:.02em;white-space:nowrap;flex:none}
+#monId{font-size:12px;color:var(--sub);white-space:nowrap;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;flex:1 1 0}
+#monId b{color:var(--pri);font-size:14px}
+.btn{flex:none;white-space:nowrap;min-width:44px;height:40px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--chip);font-size:13px;font-weight:700;cursor:pointer}
+#view{grid-area:view;position:relative;background:radial-gradient(ellipse at 50% 78%,#4a3f99 0,#2b2562 42%,#17133a 100%);overflow:hidden;touch-action:none}
+#view canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#loading{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(20,17,43,.9);padding:8px 14px;border-radius:12px;font-size:13px;font-weight:700}
+#modes{position:absolute;left:10px;top:10px;display:flex;gap:6px}
+#modes button{height:40px;min-width:56px;padding:0 12px;border-radius:20px;border:1px solid var(--line);background:rgba(29,25,64,.85);font-size:13px;font-weight:800;cursor:pointer}
+#modes button[aria-pressed=true]{background:var(--pri);color:var(--pri-ink);border-color:var(--pri)}
+#modes button.atk{border-color:var(--hot);color:var(--hot)}
+#modes button.atk:active{background:var(--hot);color:#2b1204}
+#viewHint{position:absolute;left:10px;bottom:8px;font-size:12px;color:var(--sub);pointer-events:none}
+#resetView{position:absolute;right:10px;bottom:8px}
+#rigTag{position:absolute;right:10px;top:12px;font-size:12px;color:var(--sub);text-align:right;pointer-events:none}
+#toast{position:absolute;left:50%;bottom:54px;transform:translateX(-50%);max-width:calc(100% - 24px);background:var(--ink);color:#1a1540;padding:8px 14px;border-radius:12px;font-size:13px;opacity:0;transition:opacity .25s;pointer-events:none;text-align:center;z-index:3}
+#toast.on{opacity:1}
+nav#tabs{grid-area:tabs;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--panel);border-top:1px solid var(--line)}
+nav#tabs button{height:46px;border:0;background:none;font-size:13px;font-weight:800;letter-spacing:.05em;color:var(--sub);border-bottom:3px solid transparent;cursor:pointer}
+nav#tabs button[aria-selected=true]{color:var(--pri);border-bottom-color:var(--pri)}
+#panel{grid-area:panel;height:clamp(150px,28vh,260px);overflow-y:auto;background:var(--panel2);padding:4px max(14px,env(safe-area-inset-left,0px)) 12px max(14px,env(safe-area-inset-right,0px));border-top:1px solid var(--line);overscroll-behavior:contain}
+.sec{margin-top:10px}
+.sec h2{margin:0 0 6px;font-size:13px;font-weight:700;color:var(--sub);display:flex;align-items:center;gap:8px}
+.sec h2 .n{font-weight:500;font-size:11px}
+.mini{min-width:36px;height:28px;border-radius:9px;border:1px solid var(--line);background:var(--chip);font-size:13px;cursor:pointer;padding:0 8px}
+.opts{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:44px;padding:6px 14px;border-radius:14px;border:2px solid var(--line);background:var(--chip);font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:6px}
+.chip[aria-pressed=true]{border-color:var(--pri);background:var(--sel);color:var(--pri)}
+.rigcard{flex:1 1 140px;display:flex;flex-direction:column;align-items:flex-start;gap:0;text-align:left;padding:8px 12px}
+.rigcard small{font-size:12px;font-weight:500;color:var(--sub)}
+.sw{width:44px;height:44px;border-radius:50%;border:3px solid var(--panel2);box-shadow:0 0 0 2px var(--line);cursor:pointer;padding:0}
+.sw[aria-pressed=true]{box-shadow:0 0 0 3px var(--pri)}
+.pick{position:relative;width:44px;height:44px;border-radius:50%;box-shadow:0 0 0 2px var(--line);overflow:hidden;background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red)}
+.pick.on{box-shadow:0 0 0 3px var(--pri)}
+.pick input{position:absolute;inset:-8px;width:60px;height:60px;opacity:0;cursor:pointer}
+.hex{font-size:12px;color:var(--sub);align-self:center;font-variant-numeric:tabular-nums}
+.field{display:grid;gap:4px;margin-top:10px}
+.field label{font-size:13px;font-weight:700;color:var(--sub)}
+.field input,.field select,.field textarea{width:100%;min-height:44px;border-radius:12px;border:1px solid var(--line);background:#16123a;padding:8px 12px;font-size:16px}
+.field textarea{min-height:76px;resize:vertical}
+.field input::placeholder,.field textarea::placeholder{color:#7a73a8}
+.note{font-size:12px;color:var(--sub);margin:8px 0 0}
+#act{grid-area:act;display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:8px;padding:8px max(14px,env(safe-area-inset-right,0px)) calc(10px + env(safe-area-inset-bottom,0px)) max(14px,env(safe-area-inset-left,0px));background:var(--panel);border-top:1px solid var(--line)}
+#act button{height:52px;border-radius:16px;border:0;font-size:15px;font-weight:800;cursor:pointer}
+#act button:active,.chip:active,.btn:active{transform:translateY(1px)}
+#btnRandom{background:var(--hot);color:#2b1204}
+#btnSave{background:var(--pri);color:var(--pri-ink)}
+#btnGlb{background:#463f8c;color:#fff}
+dialog{border:0;border-radius:18px;padding:0;width:min(460px,calc(100vw - 24px));max-height:calc(100% - 40px);color:var(--ink);background:var(--panel2)}
+dialog::backdrop{background:rgba(5,3,20,.65)}
+.dlg{padding:16px;display:flex;flex-direction:column;gap:12px;max-height:80vh;overflow:auto}
+.dlg h2{margin:0;font-size:17px}
+.dlg .btns{display:flex;flex-wrap:wrap;gap:8px}
+.dlg .btns button,.dlg label.file{min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--chip);font-weight:700;cursor:pointer;display:inline-flex;align-items:center}
+.dlg .primary{background:var(--pri)!important;color:var(--pri-ink)!important;border-color:var(--pri)!important}
+.dlg label.file input{display:none}
+.dlg textarea{width:100%;height:110px;border-radius:12px;border:1px solid var(--line);background:#16123a;padding:8px;font:12px/1.4 ui-monospace,Menlo,monospace}
+.dex{display:flex;flex-direction:column;gap:8px}
+.card{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:10px;align-items:center;background:var(--chip);border:1px solid var(--line);border-radius:14px;padding:8px}
+.card img{width:64px;height:64px;border-radius:10px;background:#2b2562;object-fit:cover}
+.card .t{text-align:left;background:none;border:0;padding:0;cursor:pointer;min-height:44px;display:block;width:100%}
+.card .t b{display:block;font-size:15px}
+.card .t small{display:block;color:var(--sub);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .del{height:44px;min-width:44px;border-radius:12px;border:1px solid var(--line);background:none;cursor:pointer}
+.empty{color:var(--sub);font-size:13px}
+@media (min-width:900px) and (min-aspect-ratio:1/1){
+  #app{grid-template-columns:minmax(0,1fr) 420px;grid-template-rows:auto auto minmax(0,1fr) auto;grid-template-areas:"head head" "view tabs" "view panel" "view act"}
+  #panel{height:auto}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>MONSTER GENERATOR</h1>
+    <span id="monId">MON <b>#-----</b></span>
+        <button class="btn" id="btnCodex">図鑑</button>
+  </header>
+  <div id="view">
+    <div id="loading">読み込み中…</div>
+    <div id="modes">
+      <button data-m="idle" aria-pressed="true">待機</button>
+      <button data-m="move" aria-pressed="false">移動</button>
+      <button data-m="attack" class="atk">攻撃</button>
+    </div>
+    <div id="rigTag"></div>
+    <div id="viewHint">ドラッグで回転・ピンチで拡大</div>
+    <button class="btn" id="resetView">全体</button>
+    <div id="toast"></div>
+  </div>
+  <nav id="tabs" role="tablist"></nav>
+  <div id="panel" role="tabpanel"></div>
+  <div id="act">
+    <button id="btnRandom">ランダム生成</button>
+    <button id="btnSave">図鑑登録</button>
+    <button id="btnGlb">GLB出力</button>
+  </div>
+</div>
+
+<dialog id="dlgCodex">
+  <div class="dlg">
+    <h2>モンスター図鑑</h2>
+    <div class="dex" id="dexList"></div>
+    <div class="btns"><label class="file">JSONファイルを選ぶ<input type="file" id="fileIn" accept=".json,application/json"></label></div>
+    <textarea id="jsonIn" placeholder='{"rig":"humanoid","seed":4821, ...}'></textarea>
+    <div class="btns"><button class="primary" id="btnApplyJson">貼り付けたJSONで再現</button><button id="btnCloseCodex">閉じる</button></div>
+  </div>
+</dialog>
+<dialog id="dlgSave">
+  <div class="dlg">
+    <h2>図鑑に登録しました</h2>
+    <p class="note" style="margin:0" id="saveNote"></p>
+    <textarea id="jsonOut" readonly></textarea>
+    <div class="btns"><button class="primary" id="btnDlJson">JSONファイルを保存</button><button id="btnCopyJson">コピー</button><button id="btnCloseSave">閉じる</button></div>
+  </div>
+</dialog>
+
+<script src="vendor/three.min.js"></script>
+<script src="vendor/GLTFLoader.js"></script>
+<script src="vendor/GLTFExporter.js"></script>
+<script src="vendor/OrbitControls.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

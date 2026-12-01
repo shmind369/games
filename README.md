@@ -42,6 +42,7 @@
 - [rubber-link](games/rubber-link) — 伸縮するゴム紐とアンカーで、引っ張る・伸びる・跳ね返る・飛び出すを楽しむ2Dラバーアクションのプロトタイプ(スマホタッチ操作、四角形キャラ)
 - [robot-duel-prototype](games/robot-duel-prototype) — Three.js製、1対1ロボット対戦ゲームの移動・旋回・慣性・カメラ検証プロトタイプ(ジャンプキャンセル式クイックターン、スマホ縦画面の移動パッド対応)
 - [npc-generator](games/npc-generator) — Three.js製、共通骨格のGLBパーツを組み合わせてデフォルメ3D NPCを自動生成するツールのプロトタイプ(ランダム生成・JSON保存/再現・GLB出力、ゲームではない)
+- [monster-generator](games/monster-generator) — Three.js製、骨格テンプレート4種と共通パーツをランダムに組み合わせて未知のモンスターを発見するツールのプロトタイプ(モーション・図鑑・JSON保存/再現・GLB出力、ゲームではない)
 
 ## 公開ページ
 
