@@ -24,6 +24,20 @@
       ]
     },
     {
+      "id": "eye",
+      "label": "目",
+      "dir": "eyes",
+      "jitter": [
+        0.9,
+        1.3
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
       "id": "torso",
       "label": "胴体",
       "dir": "torsos",
