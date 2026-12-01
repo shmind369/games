@@ -22,7 +22,7 @@ for (const cat of config.categories) {
     const meta = (json.nodes || []).map(n => n.extras && n.extras.monsterPart).find(Boolean) || {};
     const id = meta.id || path.basename(f, '.glb');
     const e = { id, name: meta.name || id, file: cat.dir + '/' + f };
-    for (const k of ['anchors', 'prefer', 'weight', 'bulk']) if (meta[k] != null) e[k] = meta[k];
+    for (const k of ['anchors', 'prefer', 'weight', 'bulk', 'eyeColor']) if (meta[k] != null) e[k] = meta[k];
     list.push(e);
   }
   parts[cat.id] = list;

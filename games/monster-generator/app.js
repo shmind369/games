@@ -112,11 +112,12 @@
       [0, 1, 2].forEach(i => { const v = new THREE.Vector3(i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0).applyEuler(e); const k = [Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)].indexOf(Math.max(Math.abs(v.x), Math.abs(v.y), Math.abs(v.z))); bw[k] = b[i] * ts; });
     }
     const PUSH = { arm: 1, leg: 1, wing: 1, tail: 1, head: 1, neck: 1, deco: 1 };
-    const addMeshes = (g, pd, slot) => {
+    const addMeshes = (g, pd, slot, flip) => {
       for (const m of pd.meshes) {
         const mat = new THREE.MeshStandardMaterial({ name: m.mat.name, color: m.mat.color.clone(), side: m.mat.side, transparent: m.mat.transparent, opacity: m.mat.opacity, roughness: 0.8, metalness: 0 });
+        if (m.mat.emissive && m.mat.emissive.getHex()) mat.emissive.copy(m.mat.emissive);   // eye whites, catch-lights
         mats.push(mat);
-        const mesh = new THREE.Mesh(slot.flip ? mirrored(m.geo) : m.geo, mat); mesh.name = slot.id + '_' + m.name; g.add(mesh);
+        const mesh = new THREE.Mesh(flip || slot.flip ? mirrored(m.geo) : m.geo, mat); mesh.name = slot.id + '_' + m.name; g.add(mesh);
       }
     };
     for (const slot of rig.slots) {
@@ -132,7 +133,7 @@
         for (const par of parents) anchors.forEach((a, k) => {
           const g = new THREE.Group(); g.name = slot.id + (anchors.length > 1 ? '_' + (k + 1) : '') + '_Group';
           const base = a.r || [0, 0, 0];
-          applyXform(g, a.p, [base[0] + extraRot[0], base[1] + extraRot[1], base[2] + extraRot[2]], a.s, jit); par.g.add(g); addMeshes(g, pd, slot); made.push({ g, pd });
+          applyXform(g, a.p, [base[0] + extraRot[0], base[1] + extraRot[1], base[2] + extraRot[2]], a.s, jit); par.g.add(g); addMeshes(g, pd, slot, !!a.flip); made.push({ g, pd });
           layout.push({ slot: g.name.replace(/_Group$/, ''), cat: slot.cat, part: part.id, on: slot.on, pos: a.p, rot: [g.rotation.x, g.rotation.y, g.rotation.z].map(r3), scale: g.scale.toArray().map(r3) });
         });
       } else {
@@ -240,6 +241,8 @@
     const rnd = mulberry32(seed), rig = M.rigs[Math.floor(rnd() * M.rigs.length)].id;
     const cfg = { seed, rig, parts: {}, xform: {}, skin: M.skins[Math.floor(rnd() * M.skins.length)].id, colors: palette(rnd), dex: {}, name: { mode: 'auto', seed: (seed * 2654435761) % 2147483647 || 1 } };
     M.categories.forEach(c => { cfg.parts[c.id] = pickPart(c, rig, rnd); cfg.xform[c.id] = xformOf(c, rnd); });
+    // eye types bring their signature colour most of the time (red rage, golden menace...), not always
+    const ey = findPart('eye', cfg.parts.eye); if (ey && ey.eyeColor && rnd() < 0.7) cfg.colors.eyeColor = ey.eyeColor.toUpperCase();
     return cfg;
   }
   function normalize(inp) {
@@ -350,7 +353,12 @@
   $('panel').addEventListener('change', e => { if (e.target.type === 'color') renderPanel(); });
   function touch() { edited = true; renderId(); }
   function setRig(id) { if (state.rig === id) return; state = Object.assign({}, state, { rig: id }); touch(); renderPanel(); show({ fit: true }); }
-  function choose(cat, id) { if (state.parts[cat] === id) return; state = Object.assign({}, state, { parts: Object.assign({}, state.parts, { [cat]: id }) }); touch(); renderPanel(); show(); }
+  function choose(cat, id) {
+    if (state.parts[cat] === id) return;
+    state = Object.assign({}, state, { parts: Object.assign({}, state.parts, { [cat]: id }) });
+    const p = findPart(cat, id); if (cat === 'eye' && p && p.eyeColor) state.colors = Object.assign({}, state.colors, { eyeColor: p.eyeColor.toUpperCase() });
+    touch(); renderPanel(); show();
+  }
   function rollCategory(cat) {
     const c = M.categories.find(x => x.id === cat), rnd = mulberry32(Math.floor(Math.random() * 1e9));
     state = Object.assign({}, state, { parts: Object.assign({}, state.parts, { [cat]: pickPart(c, state.rig, rnd) }), xform: Object.assign({}, state.xform, { [cat]: xformOf(c, rnd) }) });
@@ -498,6 +506,6 @@
     let start = null; try { const h = decodeURIComponent(location.hash.slice(1)); if (h.startsWith('{')) start = JSON.parse(h); } catch (e) {}
     if (start) loadConfig(start, true); else randomize();
     setTimeout(() => M.categories.forEach(c => M.parts[c.id].forEach(p => loadPart(p).catch(() => {}))), 700);
-    window.MonsterGen = { get state() { return state; }, exportConfig, exportGLB, loadConfig, generate, show: () => applying, setRig, choose, playMode, mon: () => mon, M: () => M };
+    window.MonsterGen = { get state() { return state; }, camera, controls, exportConfig, exportGLB, loadConfig, generate, show: () => applying, setRig, choose, playMode, mon: () => mon, M: () => M };
   })();
 })();

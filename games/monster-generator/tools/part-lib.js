@@ -18,6 +18,7 @@
   const MATS = {
     Skin: { color: 0x6fae5c }, Belly: { color: 0xe8d9a0 }, Horn: { color: 0xefe4c8 },
     Eye_White: { color: 0xffffff, emissive: 0x555555 }, Iris: { color: 0xf2b705 }, Pupil: { color: 0x14101a }, Mouth: { color: 0x3a1a25 },
+    Highlight: { color: 0xffffff, emissive: 0xffffff }, Vein: { color: 0xc0202a }, Eye_Void: { color: 0xdfe3e6, emissive: 0x2a2c2e }, Eye_Cloud: { color: 0xf4f6f7, emissive: 0x3a3c3e },
     Wing: { color: 0x9a4fb8, side: THREE.DoubleSide }, WingGlass: { color: 0xbfe8ff, side: THREE.DoubleSide, transparent: true, opacity: 0.55 },
     Deco: { color: 0xe0643a, side: THREE.DoubleSide },
   };
@@ -42,6 +43,8 @@
     sph(mat, p, r, o = {}) { const seg = o.seg || 18; return this.put(mat, new THREE.SphereGeometry(1, seg, Math.round(seg * 0.7)), p, o.rot, arr3(r)); }
     cyl(mat, p, rt, rb, h, o = {}) { return this.put(mat, new THREE.CylinderGeometry(rt, rb, h, o.seg || 14, 1), p, o.rot); }
     cone(mat, p, r, h, o = {}) { return this.put(mat, new THREE.ConeGeometry(r, h, o.seg || 12, 1), p, o.rot); }
+    // spherical cap around the origin (top cap of a sphere), used for eyelids that hug the eyeball
+    cap(mat, r, theta, rot) { return this.put(mat, new THREE.SphereGeometry(r, 26, 10, 0, Math.PI * 2, 0, theta), [0, 0, 0], rot); }
     ico(mat, p, r, o = {}) { return this.put(mat, new THREE.IcosahedronGeometry(1, o.detail || 0), p, o.rot, arr3(r)); }
     box(mat, p, size, o = {}) { return this.put(mat, new THREE.BoxGeometry(...size), p, o.rot); }
     tor(mat, p, R, r, o = {}) { return this.put(mat, new THREE.TorusGeometry(R, r, 8, 24), p, o.rot); }
@@ -67,9 +70,12 @@
       g.computeVertexNormals(); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(pos.length / 3 * 2).fill(0), 2));
       return this.put(mat, g);
     }
+    // Heads no longer bake their eyes: each eye becomes an "eye" anchor (centre, gaze direction, size),
+    // and the separate eye parts (normal / angry / mad / sleepy / gentle / menacing / empty) are attached there.
     eye(pos, r, dir = [0, 0, 1]) {
-      const d = new V(...dir).normalize(), c = new V(...pos), at = k => c.clone().addScaledVector(d, r * k).toArray();
-      this.sph('Eye_White', pos, r, { seg: 16 }); this.sph('Iris', at(0.55), r * 0.62, { seg: 14 }); this.sph('Pupil', at(0.86), r * 0.34, { seg: 10 });
+      const d = new V(...dir).normalize(), q = new THREE.Quaternion().setFromUnitVectors(new V(0, 0, 1), d);
+      const e = new THREE.Euler().setFromQuaternion(q, 'XYZ');
+      (this.eyes = this.eyes || []).push({ p: pos.map(v => +v.toFixed(4)), r: [e.x, e.y, e.z].map(v => +v.toFixed(4)), s: r, flip: pos[0] < -1e-6 });
       return this;
     }
     group(meta) {
@@ -423,10 +429,57 @@
     p.cone('Horn', [1.4, 0.15, 0.25], 0.04, 0.2, { rot: [0.5, 0, -0.6] });
   });
 
+  /* ======================= EYES (unit eyeball r=1 at the eye anchor, looking +Z; authored as the creature's left eye) ======================= */
+  const eyeDef = (id, name, eyeColor, build) => def(`eyes/${id}.glb`, Object.assign({ category: 'eye', id, name, prefer: ALL }, eyeColor ? { eyeColor } : {}), build);
+  const ball = (p, iris, pupil) => {
+    p.sph('Eye_White', [0, 0, 0], 1, { seg: 18 });
+    if (iris) p.sph('Iris', [0, 0, iris.z || 0.55], iris.r || 0.62, { seg: 16 });
+    if (pupil) p.sph('Pupil', [0, 0, pupil.z || 0.86], pupil.r || [0.34, 0.34, 0.34], { seg: 12 });
+  };
+  // eyelids are caps of a sphere slightly larger than the eyeball, so they always sit in front of it
+  const lid = (p, edge, tilt) => p.cap('Skin', 1.07, Math.acos(Math.max(-0.99, Math.min(0.99, edge / 1.07))), [0, 0, tilt || 0]);   // upper lid, edge at height y=edge
+  const lowLid = (p, edge) => p.cap('Skin', 1.05, Math.acos(Math.max(-0.99, Math.min(0.99, -edge / 1.05))), [PI, 0, 0]);          // lower lid, edge at y=edge
+  const shine = (p, x, y, r) => p.sph('Highlight', [x, y, 0.98], r || 0.12, { seg: 8 });
+  eyeDef('eye_01', 'ふつうの目', null, p => ball(p, {}, {}));
+  eyeDef('eye_02', '怒りの目', '#E8501E', p => {             // burning iris, slit pupil, brow lid slanting down to the inner corner
+    ball(p, { r: 0.68, z: 0.42 }, { r: [0.1, 0.5, 0.32], z: 0.9 });
+    lid(p, 0.3, 0.42); lowLid(p, -0.62); shine(p, 0.22, 0.12, 0.09);
+  });
+  eyeDef('eye_03', '狂気の目', '#8A1A1A', p => {             // bloodshot: veins crawling over the white, pinprick pupil
+    ball(p, { r: 0.3, z: 0.86 }, { r: [0.14, 0.14, 0.14], z: 1.0 });
+    for (let i = 0; i < 10; i++) {
+      const a = i / 10 * PI * 2 + 0.3, pts = [];
+      for (let k = 0; k <= 3; k++) {
+        const t = 0.15 + k * 0.17, w = (k % 2 ? 0.16 : -0.12);
+        const th = 1.25 - t * 1.7, ph = a + w;                 // polar angle from the gaze axis
+        pts.push([Math.sin(th) * Math.cos(ph) * 1.012, Math.sin(th) * Math.sin(ph) * 1.012, Math.cos(th) * 1.012]);
+      }
+      for (let k = 0; k < 3; k++) p.lim('Vein', pts[k], pts[k + 1], 0.035 - k * 0.008, 0.028 - k * 0.008, 5);
+    }
+    shine(p, 0.25, 0.25, 0.08);
+  });
+  eyeDef('eye_04', '眠たげな目', '#7A5AB8', p => {           // heavy upper lid down to the middle
+    ball(p, {}, {}); lid(p, 0.05, 0.05); lowLid(p, -0.72);
+  });
+  eyeDef('eye_05', '優しい目', '#3A8FE0', p => {             // big round iris, double catch-light, a smiling lower lid
+    ball(p, { r: 0.74, z: 0.32 }, { r: [0.36, 0.36, 0.36], z: 0.8 });
+    shine(p, 0.26, 0.3, 0.16); shine(p, -0.2, -0.22, 0.08); lowLid(p, -0.62);
+  });
+  eyeDef('eye_06', '威圧的な目', '#F0B020', p => {            // golden iris, razor slit, hard straight brow and a narrowed opening
+    ball(p, { r: 0.7, z: 0.4 }, { r: [0.06, 0.55, 0.3], z: 0.92 });
+    lid(p, 0.22, 0.18); lowLid(p, -0.45); shine(p, 0.28, 0.06, 0.07);
+  });
+  eyeDef('eye_07', '虚無の目', null, p => {                  // no iris, no pupil: a milky, clouded globe
+    p.sph('Eye_Void', [0, 0, 0], 1, { seg: 18 }); p.sph('Eye_Cloud', [0, 0, 0.55], 0.6, { seg: 14 });
+    lid(p, 0.6, 0);
+  });
+
   /* ---------------- assembly ---------------- */
   function buildPartObject(d) {
     const p = new Part(); d.build(p);
-    return p.group(Object.assign({}, d.meta));
+    const meta = JSON.parse(JSON.stringify(d.meta));
+    if (p.eyes) meta.anchors = Object.assign({}, meta.anchors, { eye: p.eyes });
+    return p.group(meta);
   }
   function exportGLB(obj) { return new Promise((res, rej) => { try { new THREE.GLTFExporter().parse(obj, res, { binary: true }); } catch (e) { rej(e); } }); }
   window.MonsterParts = { PARTS, MATS, buildPartObject, exportGLB };
