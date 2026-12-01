@@ -1,0 +1,36 @@
+{
+  "title": "MONSTER GENERATOR",
+  "tabs": ["RIG", "PARTS", "COLOR", "NOTES"],
+  "categories": [
+    { "id": "head",  "label": "頭部",   "dir": "heads",  "jitter": [0.85, 1.35] },
+    { "id": "torso", "label": "胴体",   "dir": "torsos", "jitter": [0.85, 1.3] },
+    { "id": "neck",  "label": "首",     "dir": "necks",  "none": 0.3, "jitter": [0.8, 1.8] },
+    { "id": "arm",   "label": "腕",     "dir": "arms",   "jitter": [0.8, 1.4] },
+    { "id": "leg",   "label": "脚",     "dir": "legs",   "jitter": [0.85, 1.3] },
+    { "id": "wing",  "label": "翼",     "dir": "wings",  "none": 0.4, "jitter": [0.7, 1.5] },
+    { "id": "tail",  "label": "尻尾",   "dir": "tails",  "none": 0.2, "jitter": [0.7, 1.5] },
+    { "id": "horn",  "label": "角",     "dir": "horns",  "none": 0.25, "jitter": [0.7, 1.5] },
+    { "id": "fang",  "label": "牙",     "dir": "fangs",  "none": 0.3, "jitter": [0.8, 1.4] },
+    { "id": "claw",  "label": "爪",     "dir": "claws",  "none": 0.25, "jitter": [0.8, 1.5] },
+    { "id": "deco",  "label": "装飾",   "dir": "decos",  "none": 0.3, "jitter": [0.8, 1.3] }
+  ],
+  "skins": [
+    { "id": "matte", "name": "ざらざら", "roughness": 0.95, "metalness": 0, "emissive": 0 },
+    { "id": "gloss", "name": "つるつる", "roughness": 0.32, "metalness": 0, "emissive": 0 },
+    { "id": "slime", "name": "ぬめぬめ", "roughness": 0.12, "metalness": 0.1, "emissive": 0.08 },
+    { "id": "glow",  "name": "ほのか発光", "roughness": 0.7, "metalness": 0, "emissive": 0.4 }
+  ],
+  "colors": {
+    "skinColor":  { "label": "体の色",     "materials": ["Skin"],  "options": ["#6FAE5C", "#C9573E", "#4A7FC1", "#8A5CB8", "#D8A63C", "#4F4A5C"] },
+    "bellyColor": { "label": "おなかの色", "materials": ["Belly"], "options": ["#E8D9A0", "#F3C6B0", "#BFE0F0", "#D9C3EE", "#FFF1B8", "#9A94AE"] },
+    "hornColor":  { "label": "角・牙・爪", "materials": ["Horn"],  "options": ["#EFE4C8", "#2A2433", "#D9D9E6", "#C8A25A", "#F4EFE0", "#8A3A3A"] },
+    "eyeColor":   { "label": "瞳の色",     "materials": ["Iris"],  "options": ["#F2B705", "#E0402E", "#3EC1D3", "#7FE04A", "#B04CE8", "#FFFFFF"] },
+    "wingColor":  { "label": "翼・ひれ",   "materials": ["Wing", "WingGlass"], "options": ["#9A4FB8", "#E06A3A", "#3E9AD6", "#58B86A", "#E0C050", "#B8B0C8"] },
+    "decoColor":  { "label": "飾りの色",   "materials": ["Deco"],  "options": ["#E0643A", "#F0D050", "#4AB0A0", "#C04C8C", "#8CC84A", "#5A64D0"] }
+  },
+  "dex": {
+    "diet": ["肉食", "草食", "雑食", "木の実食", "鉱物食", "光合成", "魔力"],
+    "temper": ["おくびょう", "おだやか", "きまぐれ", "どうもう", "いたずら好き", "ひとなつこい"],
+    "habitat": ["森", "洞窟", "沼地", "砂漠", "火山", "雪原", "海辺", "古い遺跡", "空"]
+  }
+}
