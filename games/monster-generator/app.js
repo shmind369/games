@@ -81,7 +81,7 @@
 
   /* ================= Monster assembly ================= */
   let mon = null;                    // {root, bones, mats, mixer, actions, clips, rig}
-  const tmpV = new THREE.Vector3();
+  const r3 = x => +(+x).toFixed(3);
   function applyXform(obj, pos, rot, scale, jitter) {
     if (pos) obj.position.set(pos[0], pos[1], pos[2]);
     if (rot) obj.rotation.set(rot[0], rot[1], rot[2]);
@@ -104,25 +104,49 @@
       bone.position.set(b.position[0] - pw[0], b.position[1] - pw[1], b.position[2] - pw[2]);
       (b.parent ? bones[b.parent] : root).add(bone); bones[b.name] = bone;
     }
-    for (const slot of rig.slots) {
-      const part = findPart(slot.cat, cfg.parts[slot.cat]), pd = part && part.file ? ready.get(part.file) : null;
-      if (!pd) continue;
-      const jit = cfg.scales[slot.cat] || 1, g = new THREE.Group(); g.name = slot.id + '_Group';
-      if (slot.on) {
-        const par = groups[slot.on]; if (!par) continue;
-        const a = par.pd.meta.anchors && par.pd.meta.anchors[slot.anchor]; if (!a) continue;
-        applyXform(g, a.p, a.r, a.s, jit); par.g.add(g);
-      } else {
-        const bw = world[slot.bone];
-        applyXform(g, [slot.pos[0] - bw[0], slot.pos[1] - bw[1], slot.pos[2] - bw[2]], slot.rot, slot.scale, jit); bones[slot.bone].add(g);
-      }
+    // torso bulk: a giant / slender / jittered torso pushes limbs, head and tail out to its surface
+    const tSlot = rig.slots.find(x => x.id === 'torso'), tPart = findPart('torso', cfg.parts.torso), layout = [];
+    const bw = [1, 1, 1];
+    if (tSlot && tPart) {
+      const b = tPart.bulk || [1, 1, 1], ts = (cfg.xform.torso || {}).s || 1, e = new THREE.Euler(...(tSlot.rot || [0, 0, 0]));
+      [0, 1, 2].forEach(i => { const v = new THREE.Vector3(i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0).applyEuler(e); const k = [Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)].indexOf(Math.max(Math.abs(v.x), Math.abs(v.y), Math.abs(v.z))); bw[k] = b[i] * ts; });
+    }
+    const PUSH = { arm: 1, leg: 1, wing: 1, tail: 1, head: 1, neck: 1, deco: 1 };
+    const addMeshes = (g, pd, slot) => {
       for (const m of pd.meshes) {
         const mat = new THREE.MeshStandardMaterial({ name: m.mat.name, color: m.mat.color.clone(), side: m.mat.side, transparent: m.mat.transparent, opacity: m.mat.opacity, roughness: 0.8, metalness: 0 });
-        if (m.mat.emissive) mat.userData.baseEmissive = m.mat.emissive.clone();
         mats.push(mat);
         const mesh = new THREE.Mesh(slot.flip ? mirrored(m.geo) : m.geo, mat); mesh.name = slot.id + '_' + m.name; g.add(mesh);
       }
-      groups[slot.id] = { g, pd }; used[slot.cat] = true;
+    };
+    for (const slot of rig.slots) {
+      const part = findPart(slot.cat, cfg.parts[slot.cat]), pd = part && part.file ? ready.get(part.file) : null;
+      if (!pd) continue;
+      const xf = cfg.xform[slot.cat] || {}, jit = xf.s || 1, side = slot.flip || (slot.pos && slot.pos[0] < -1e-6) ? -1 : 1;
+      const jr = xf.r || [0, 0, 0], extraRot = [jr[0], jr[1] * side, jr[2] * side];   // mirrored for the right-hand side
+      const made = [];
+      if (slot.on) {
+        const parents = groups[slot.on]; if (!parents) continue;
+        let anchors = parents[0].pd.meta.anchors && parents[0].pd.meta.anchors[slot.anchor]; if (!anchors) continue;
+        anchors = Array.isArray(anchors) ? anchors : [anchors];
+        for (const par of parents) anchors.forEach((a, k) => {
+          const g = new THREE.Group(); g.name = slot.id + (anchors.length > 1 ? '_' + (k + 1) : '') + '_Group';
+          const base = a.r || [0, 0, 0];
+          applyXform(g, a.p, [base[0] + extraRot[0], base[1] + extraRot[1], base[2] + extraRot[2]], a.s, jit); par.g.add(g); addMeshes(g, pd, slot); made.push({ g, pd });
+          layout.push({ slot: g.name.replace(/_Group$/, ''), cat: slot.cat, part: part.id, on: slot.on, pos: a.p, rot: [g.rotation.x, g.rotation.y, g.rotation.z].map(r3), scale: g.scale.toArray().map(r3) });
+        });
+      } else {
+        let pos = slot.pos.slice();
+        if (tSlot && PUSH[slot.cat]) {
+          const c = tSlot.pos; pos = [c[0] + (pos[0] - c[0]) * bw[0], slot.cat === 'leg' ? pos[1] : c[1] + (pos[1] - c[1]) * bw[1], c[2] + (pos[2] - c[2]) * bw[2]];
+        }
+        const bwp = world[slot.bone], g = new THREE.Group(); g.name = slot.id + '_Group';
+        const rot = slot.rot || [0, 0, 0];
+        applyXform(g, [pos[0] - bwp[0], pos[1] - bwp[1], pos[2] - bwp[2]], [rot[0] + extraRot[0], rot[1] + extraRot[1], rot[2] + extraRot[2]], slot.scale, jit);
+        bones[slot.bone].add(g); addMeshes(g, pd, slot); made.push({ g, pd });
+        layout.push({ slot: slot.id, cat: slot.cat, part: part.id, bone: slot.bone, pos: pos.map(r3), rot: [g.rotation.x, g.rotation.y, g.rotation.z].map(r3), scale: g.scale.toArray().map(r3), mirrored: !!slot.flip });
+      }
+      groups[slot.id] = made; used[slot.cat] = true;
     }
     scene.add(root);
     // motions: sampled into clips so they also travel inside the exported GLB
@@ -132,7 +156,7 @@
     const mixer = new THREE.AnimationMixer(root), actions = {};
     for (const n in clips) actions[n] = mixer.clipAction(clips[n]);
     actions.attack.setLoop(THREE.LoopOnce, 1); actions.attack.clampWhenFinished = true;
-    mon = { root, bones, mats, mixer, actions, clips, rig, base: prev || 'idle', cur: null, rest };
+    mon = { root, bones, mats, mixer, actions, clips, rig, base: prev || 'idle', cur: null, rest, layout };
     mixer.addEventListener('finished', () => playMode(mon.base, 0.15));
     recolor();
     playMode(mon.base, 0);
@@ -203,38 +227,53 @@
     const list = M.parts[cat.id].filter(p => p.id !== 'none');
     if (cat.none && rnd() < cat.none) return 'none';
     // parts made for this rig are favoured, but anything may turn up: odd combinations are welcome
-    const w = list.map(p => (p.weight == null ? 1 : p.weight) * (p.prefer && p.prefer.includes(rigId) ? 4 : 1));
+    const bias = M.preferBias == null ? 1.5 : M.preferBias;   // mild: any part may land on any rig
+    const w = list.map(p => (p.weight == null ? 1 : p.weight) * (p.prefer && p.prefer.includes(rigId) ? bias : 1));
     let r = rnd() * w.reduce((a, b) => a + b, 0);
     for (let i = 0; i < list.length; i++) { r -= w[i]; if (r <= 0) return list[i].id; }
     return list[0].id;
   }
   const jitter = (cat, rnd) => { const [a, b] = cat.jitter || [0.85, 1.25]; return +(a + rnd() * (b - a)).toFixed(3); };
+  const xformOf = (cat, rnd) => { const s = jitter(cat, rnd), m = cat.rot || [0, 0, 0]; return { s, r: m.map(x => +((rnd() * 2 - 1) * x).toFixed(3)) }; };
+  const newName = () => ({ mode: 'auto', seed: 1 + Math.floor(Math.random() * 2147483646) });
   function generate(seed) {
     const rnd = mulberry32(seed), rig = M.rigs[Math.floor(rnd() * M.rigs.length)].id;
-    const cfg = { seed, rig, parts: {}, scales: {}, skin: M.skins[Math.floor(rnd() * M.skins.length)].id, colors: palette(rnd), dex: {} };
-    M.categories.forEach(c => { cfg.parts[c.id] = pickPart(c, rig, rnd); cfg.scales[c.id] = jitter(c, rnd); });
+    const cfg = { seed, rig, parts: {}, xform: {}, skin: M.skins[Math.floor(rnd() * M.skins.length)].id, colors: palette(rnd), dex: {}, name: { mode: 'auto', seed: (seed * 2654435761) % 2147483647 || 1 } };
+    M.categories.forEach(c => { cfg.parts[c.id] = pickPart(c, rig, rnd); cfg.xform[c.id] = xformOf(c, rnd); });
     return cfg;
   }
   function normalize(inp) {
-    const cfg = { seed: Number.isFinite(+inp.seed) && +inp.seed > 0 ? Math.floor(+inp.seed) : 1, parts: {}, scales: {}, colors: {}, dex: {} }, missing = [];
+    const cfg = { seed: Number.isFinite(+inp.seed) && +inp.seed > 0 ? Math.floor(+inp.seed) : 1, parts: {}, xform: {}, colors: {}, dex: {} }, missing = [];
     cfg.rig = RIGS[inp.rig] ? inp.rig : M.rigs[0].id; if (inp.rig && !RIGS[inp.rig]) missing.push(inp.rig);
     const ip = inp.parts || {};
     M.categories.forEach(c => {
       if (findPart(c.id, ip[c.id])) cfg.parts[c.id] = ip[c.id];
       else { cfg.parts[c.id] = M.parts[c.id][0].id; if (ip[c.id]) missing.push(ip[c.id]); }
-      const s = +(inp.scales || {})[c.id]; cfg.scales[c.id] = Number.isFinite(s) && s > 0 ? clamp(s, 0.4, 2.2) : 1;
+      // v0.1 saved only "scales"; v1.0 keeps scale + rotation per category in "xform"
+      const xf = (inp.xform || {})[c.id] || {}, s = +(xf.s != null ? xf.s : (inp.scales || {})[c.id]);
+      const r = Array.isArray(xf.r) ? xf.r.slice(0, 3).map(x => clamp(+x || 0, -1.5, 1.5)) : [0, 0, 0];
+      cfg.xform[c.id] = { s: Number.isFinite(s) && s > 0 ? clamp(s, 0.4, 2.2) : 1, r };
     });
     cfg.skin = M.skins.some(s => s.id === inp.skin) ? inp.skin : M.skins[0].id;
     Object.entries(M.colors).forEach(([k, s]) => cfg.colors[k] = /^#[0-9a-f]{6}$/i.test((inp.colors || {})[k] || '') ? inp.colors[k].toUpperCase() : s.options[0]);
-    ['name', 'habitat', 'diet', 'temper', 'ability', 'notes'].forEach(k => { const v = (inp.dex || {})[k]; if (typeof v === 'string' && v.trim()) cfg.dex[k] = v.slice(0, 400); });
+    ['habitat', 'diet', 'temper', 'ability', 'notes'].forEach(k => { const v = (inp.dex || {})[k]; if (typeof v === 'string' && v.trim()) cfg.dex[k] = v.slice(0, 400); });
+    // name is kept apart from the appearance: {mode: auto|manual, seed, text}
+    const n = inp.name, oldName = (inp.dex || {}).name;
+    if (n && typeof n === 'object' && n.mode === 'manual' && typeof n.text === 'string' && n.text.trim()) cfg.name = { mode: 'manual', text: n.text.slice(0, 40), seed: +n.seed || 1 };
+    else if (typeof n === 'string' && n.trim()) cfg.name = { mode: 'manual', text: n.slice(0, 40), seed: 1 };
+    else if (typeof oldName === 'string' && oldName.trim()) cfg.name = { mode: 'manual', text: oldName.slice(0, 40), seed: 1 };
+    else cfg.name = { mode: 'auto', seed: n && +n.seed > 0 ? Math.floor(+n.seed) : (cfg.seed * 2654435761) % 2147483647 || 1 };
     return { cfg, missing };
   }
+  function nameText(cfg) { return cfg.name.mode === 'manual' ? cfg.name.text : MonsterNames.generate(cfg.name.seed); }
   function exportConfig() {
     const c = JSON.parse(JSON.stringify(state));
     c.id = 'MON-' + pad(state.seed) + (edited ? 'e' : '');
+    c.name = { text: nameText(state), mode: state.name.mode, seed: state.name.seed };
+    c.layout = mon ? mon.layout : [];     // resolved placement / rotation / scale of every part (for reference)
     return c;
   }
-  const regenSame = cfg => JSON.stringify([cfg.rig, cfg.parts, cfg.scales, cfg.skin, cfg.colors]) === JSON.stringify((g => [g.rig, g.parts, g.scales, g.skin, g.colors])(generate(cfg.seed)));
+  const regenSame = cfg => JSON.stringify([cfg.rig, cfg.parts, cfg.xform, cfg.skin, cfg.colors]) === JSON.stringify((g => [g.rig, g.parts, g.xform, g.skin, g.colors])(generate(cfg.seed)));
 
   /* ----- apply state to the 3D view ----- */
   let busy = 0;
@@ -260,8 +299,8 @@
   function renderTabs() { $('tabs').innerHTML = M.tabs.map(t => `<button role="tab" data-t="${t}" aria-selected="${t === tab}">${t}</button>`).join(''); }
   $('tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.t; renderTabs(); renderPanel(); $('panel').scrollTop = 0; });
   function renderId() {
-    const nm = state.dex && state.dex.name;
-    $('monId').innerHTML = `MON <b>#${pad(state.seed)}</b>${edited ? ' 編集中' : ''}${nm ? ' ・ ' + esc(nm) : ''}`;
+    $('monId').innerHTML = `MON <b>#${pad(state.seed)}</b>${edited ? ' 編集中' : ''}`;
+    renderName();
   }
   function renderPanel() {
     let h = '';
@@ -285,7 +324,6 @@
     } else {
       const d = state.dex || {}, dl = (k, a) => `<datalist id="dl_${k}">${a.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
       h += `<p class="note">生成直後はすべて未設定です。外見を眺めて、あなたが決めてください。</p>
-        <div class="field"><label for="f_name">名前</label><input id="f_name" data-dex="name" maxlength="40" placeholder="未設定" value="${esc(d.name)}"></div>
         <div class="field"><label for="f_habitat">生息地</label><input id="f_habitat" data-dex="habitat" list="dl_habitat" maxlength="40" placeholder="未設定" value="${esc(d.habitat)}">${dl('habitat', M.dex.habitat)}</div>
         <div class="field"><label for="f_diet">食性</label><input id="f_diet" data-dex="diet" list="dl_diet" maxlength="40" placeholder="未設定" value="${esc(d.diet)}">${dl('diet', M.dex.diet)}</div>
         <div class="field"><label for="f_temper">性格</label><input id="f_temper" data-dex="temper" list="dl_temper" maxlength="40" placeholder="未設定" value="${esc(d.temper)}">${dl('temper', M.dex.temper)}</div>
@@ -307,7 +345,7 @@
   $('panel').addEventListener('input', e => {
     const t = e.target;
     if (t.type === 'color') return setColor(t.dataset.color, t.value, true);
-    if (t.dataset.dex) { const dex = Object.assign({}, state.dex); const v = t.value.trim(); if (v) dex[t.dataset.dex] = v; else delete dex[t.dataset.dex]; state = Object.assign({}, state, { dex }); if (t.dataset.dex === 'name') renderId(); }
+    if (t.dataset.dex) { const dex = Object.assign({}, state.dex); const v = t.value.trim(); if (v) dex[t.dataset.dex] = v; else delete dex[t.dataset.dex]; state = Object.assign({}, state, { dex }); }
   });
   $('panel').addEventListener('change', e => { if (e.target.type === 'color') renderPanel(); });
   function touch() { edited = true; renderId(); }
@@ -315,7 +353,7 @@
   function choose(cat, id) { if (state.parts[cat] === id) return; state = Object.assign({}, state, { parts: Object.assign({}, state.parts, { [cat]: id }) }); touch(); renderPanel(); show(); }
   function rollCategory(cat) {
     const c = M.categories.find(x => x.id === cat), rnd = mulberry32(Math.floor(Math.random() * 1e9));
-    state = Object.assign({}, state, { parts: Object.assign({}, state.parts, { [cat]: pickPart(c, state.rig, rnd) }), scales: Object.assign({}, state.scales, { [cat]: jitter(c, rnd) }) });
+    state = Object.assign({}, state, { parts: Object.assign({}, state.parts, { [cat]: pickPart(c, state.rig, rnd) }), xform: Object.assign({}, state.xform, { [cat]: xformOf(c, rnd) }) });
     touch(); renderPanel(); show();
   }
   function setColor(k, v, live) {
@@ -325,7 +363,24 @@
   let toastT = 0;
   function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2800); }
 
-  function randomize() { state = generate(1 + Math.floor(Math.random() * 99999)); edited = false; renderId(); renderPanel(); show({ fit: true }); }
+  function randomize() {
+    const keep = state && state.name.mode === 'manual' ? state.name : null;
+    state = generate(1 + Math.floor(Math.random() * 99999)); edited = false;
+    if (keep) { state.name = keep; toast('手動でつけた名前はそのままです(🔀で自動の名前に戻せます)'); }
+    renderId(); renderPanel(); show({ fit: true });
+  }
+  /* ----- name: auto / shuffle / manual, independent of the appearance ----- */
+  function renderName() {
+    const inp = $('nameIn'); if (document.activeElement !== inp) inp.value = nameText(state);
+    $('nameMode').textContent = state.name.mode === 'manual' ? '手動' : '自動'; $('nameMode').dataset.m = state.name.mode;
+  }
+  $('btnShuffle').onclick = () => { state = Object.assign({}, state, { name: newName() }); renderName(); };
+  $('nameIn').addEventListener('input', e => {
+    const v = e.target.value.trim();
+    state = Object.assign({}, state, { name: v ? { mode: 'manual', text: e.target.value.slice(0, 40), seed: state.name.seed } : { mode: 'auto', seed: state.name.seed } });
+    $('nameMode').textContent = state.name.mode === 'manual' ? '手動' : '自動'; $('nameMode').dataset.m = state.name.mode;
+  });
+  $('nameIn').addEventListener('blur', renderName);
   function loadConfig(obj, quiet) {
     const { cfg, missing } = normalize(obj || {});
     state = cfg; edited = !regenSame(cfg);
@@ -359,9 +414,9 @@
   function renderCodex() {
     const l = readCodex();
     $('dexList').innerHTML = l.length ? l.map((x, i) => {
-      const c = x.config, d = c.dex || {}, rig = (M.rigs.find(r => r.id === c.rig) || {}).name || c.rig;
+      const c = x.config, d = c.dex || {}, rig = (M.rigs.find(r => r.id === c.rig) || {}).name || c.rig, nm = (c.name && c.name.text) || d.name;
       const sub = [rig, d.habitat, d.diet, d.temper].filter(Boolean).join(' ・ ');
-      return `<div class="card"><img alt="" src="${esc(x.thumb || '')}"><button class="t" data-i="${i}"><b>${esc(d.name || '名前未設定')}</b><small>${esc(c.id)}</small><small>${esc(sub)}</small></button><button class="del" data-del="${i}" aria-label="削除">削除</button></div>`;
+      return `<div class="card"><img alt="" src="${esc(x.thumb || '')}"><button class="t" data-i="${i}"><b>${esc(nm || '名前未設定')}</b><small>${esc(c.id)}</small><small>${esc(sub)}</small></button><button class="del" data-del="${i}" aria-label="削除">削除</button></div>`;
     }).join('') : '<p class="empty">まだ登録がありません。気に入った個体を「図鑑登録」しましょう。</p>';
   }
   $('btnCodex').onclick = () => { renderCodex(); $('jsonIn').value = ''; $('dlgCodex').showModal(); };
@@ -437,6 +492,7 @@
     try {
       M = await (await fetch(ASSET + 'manifest.json')).json();
       for (const r of M.rigs) RIGS[r.id] = await (await fetch(ASSET + r.file)).json();
+      await MonsterNames.load(ASSET + (M.names || 'names.json'));
     } catch (e) { $('loading').textContent = '素材リストを読み込めませんでした'; console.error(e); return; }
     resize(); renderTabs(); requestAnimationFrame(loop);
     let start = null; try { const h = decodeURIComponent(location.hash.slice(1)); if (h.startsWith('{')) start = JSON.parse(h); } catch (e) {}
