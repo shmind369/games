@@ -230,17 +230,18 @@
     const c = new V3(x, y, z).add(new V3(dx, dy, off).applyEuler(e)).add(v(HC));
     return ellipsoid(mat, 'Head', [c.x, c.y, c.z], r, rot, [18, 12]);
   }
-  const EYE_X = 0.052, EYE_Y = -0.005;
+  const EYE_X = 0.052, EYE_Y = -0.005, EYE_SIZE = 1.32;
+  const eyeEl = (mat, x, y, dx, dy, off, r, rz) => faceEl(mat, x, y, dx * EYE_SIZE, dy * EYE_SIZE, off, [r[0] * EYE_SIZE, r[1] * EYE_SIZE, r[2]], rz);
   const EYES = {
-    big: x => [faceEl('Eye_White', x * EYE_X, EYE_Y, 0, 0, -0.001, [0.024, 0.029, 0.008]),
-      faceEl('Iris', x * EYE_X, EYE_Y, 0, -0.002, 0.0015, [0.0175, 0.022, 0.008]),
-      faceEl('Highlight', x * EYE_X, EYE_Y, 0.006, 0.008, 0.0085, [0.0055, 0.0065, 0.003])],
-    almond: x => [faceEl('Eye_White', x * EYE_X, EYE_Y, 0, 0, -0.001, [0.028, 0.015, 0.008], x * 0.12),
-      faceEl('Iris', x * EYE_X, EYE_Y, 0, -0.001, 0.0015, [0.013, 0.0145, 0.008]),
-      faceEl('Lash', x * EYE_X, EYE_Y, 0, 0.013, 0.002, [0.031, 0.0042, 0.006], x * 0.12),
-      faceEl('Highlight', x * EYE_X, EYE_Y, 0.005, 0.005, 0.0085, [0.0042, 0.0045, 0.003])],
-    dot: x => [faceEl('Iris', x * EYE_X, EYE_Y, 0, -0.002, -0.0005, [0.012, 0.019, 0.008]),
-      faceEl('Highlight', x * EYE_X, EYE_Y, 0.004, 0.006, 0.0065, [0.004, 0.005, 0.003])],
+    big: x => [eyeEl('Eye_White', x * EYE_X, EYE_Y, 0, 0, -0.001, [0.024, 0.029, 0.008]),
+      eyeEl('Iris', x * EYE_X, EYE_Y, 0, -0.002, 0.0015, [0.0175, 0.022, 0.008]),
+      eyeEl('Highlight', x * EYE_X, EYE_Y, 0.006, 0.008, 0.0085, [0.0055, 0.0065, 0.003])],
+    almond: x => [eyeEl('Eye_White', x * EYE_X, EYE_Y, 0, 0, -0.001, [0.028, 0.015, 0.008], x * 0.12),
+      eyeEl('Iris', x * EYE_X, EYE_Y, 0, -0.001, 0.0015, [0.013, 0.0145, 0.008]),
+      eyeEl('Lash', x * EYE_X, EYE_Y, 0, 0.013, 0.002, [0.031, 0.0042, 0.006], x * 0.12),
+      eyeEl('Highlight', x * EYE_X, EYE_Y, 0.005, 0.005, 0.0085, [0.0042, 0.0045, 0.003])],
+    dot: x => [eyeEl('Iris', x * EYE_X, EYE_Y, 0, -0.002, -0.0005, [0.012, 0.019, 0.008]),
+      eyeEl('Highlight', x * EYE_X, EYE_Y, 0.004, 0.006, 0.0065, [0.004, 0.005, 0.003])],
   };
   const BROWS = {
     thick: x => [faceEl('Hair', x * 0.055, 0.058, 0, 0, 0.0, [0.027, 0.0078, 0.007], x * -0.08)],
@@ -436,11 +437,16 @@
   ];
 
   /* ---------------- geometry assembly ---------------- */
+  // Everything bound to the Head bone (skull, face, hair, accessories) is scaled about the chin,
+  // so the head can be resized without touching the body or any other part's fit.
+  const HEAD_SCALE = 0.84, HEAD_PIVOT = new V3(0, 1.18, 0);
   function primPositions(prim) {
     const src = prim.tpl.attributes.position, out = new Float32Array(src.count * 3), p = new V3();
+    const isHead = prim.bone === 'Head';
     for (let i = 0; i < src.count; i++) {
       p.fromBufferAttribute(src, i);
       const q = prim.map(p.clone());
+      if (isHead) q.sub(HEAD_PIVOT).multiplyScalar(HEAD_SCALE).add(HEAD_PIVOT);
       out[i * 3] = q.x; out[i * 3 + 1] = q.y; out[i * 3 + 2] = q.z;
     }
     return out;
