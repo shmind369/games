@@ -102,9 +102,13 @@ function layoutViews() {
   viewLayout.left = { x: 0, y: halfH, w: halfW, h: h - halfH };
   viewLayout.free = { x: halfW, y: halfH, w: w - halfW, h: h - halfH };
 
-  updateOrthoFrustum(topCamera, TOP_HALF_SIZE, viewLayout.top.w / viewLayout.top.h);
-  updateOrthoFrustum(frontCamera, SIDE_HALF_HEIGHT, viewLayout.front.w / viewLayout.front.h);
-  updateOrthoFrustum(leftCamera, SIDE_HALF_HEIGHT, viewLayout.left.w / viewLayout.left.h);
+  // 観賞モードでは、縦長のセル(スマホ縦持ち)でも横幅いっぱいのモデルが切れないよう、
+  // 表示範囲を横幅基準まで広げる(通常モードは従来どおり縦基準)
+  const fitW = (half, aspect) => (viewOnlyMode && aspect < 1 ? half / aspect : half);
+  const aTop = viewLayout.top.w / viewLayout.top.h, aFront = viewLayout.front.w / viewLayout.front.h, aLeft = viewLayout.left.w / viewLayout.left.h;
+  updateOrthoFrustum(topCamera, fitW(TOP_HALF_SIZE, aTop), aTop);
+  updateOrthoFrustum(frontCamera, fitW(SIDE_HALF_HEIGHT, aFront), aFront);
+  updateOrthoFrustum(leftCamera, fitW(SIDE_HALF_HEIGHT, aLeft), aLeft);
 
   camera.aspect = viewLayout.free.w / viewLayout.free.h;
   camera.updateProjectionMatrix();
@@ -124,22 +128,38 @@ function updateOrthoFrustum(cam, halfHeight, aspect) {
 // ボーン操作・ギズモ・キーフレーム等、他のロジックは一切変更しない
 // (カメラ・ビューの見た目だけを調整する)
 function applyViewFraming(targetY, sideHalfHeight, topHalfSize) {
+  // 観賞モード(ボーンなしの静的モデル)では、モデルの大きさが極端に違っても(数cm〜数百m)
+  // 見えるよう、カメラ距離・クリップ面・ズーム範囲をモデルの大きさに合わせる。
+  // それ以外(ボクサー・リグ済みモデル)は従来の固定値(距離3・near 0.01・far 100等)のまま
+  const D = viewOnlyMode ? Math.max(sideHalfHeight, topHalfSize) * 2.6 : 3;
+  for (const c of [topCamera, frontCamera, leftCamera]) {
+    c.near = viewOnlyMode ? D * 0.001 : 0.01;
+    c.far = viewOnlyMode ? D * 10 : 100;
+  }
   VIEW_TARGET_Y = targetY;
   SIDE_HALF_HEIGHT = sideHalfHeight;
   TOP_HALF_SIZE = topHalfSize;
 
   // モデルを読み込み直したときは、拡大縮小・移動をリセットして全身が収まる表示に戻す
   topCamera.zoom = frontCamera.zoom = leftCamera.zoom = 1;
-  topCamera.position.set(0, VIEW_TARGET_Y + 3, 0);
+  topCamera.position.set(0, VIEW_TARGET_Y + D, 0);
   topCamera.lookAt(0, VIEW_TARGET_Y, 0);
-  frontCamera.position.set(0, VIEW_TARGET_Y, 3);
+  frontCamera.position.set(0, VIEW_TARGET_Y, D);
   frontCamera.lookAt(0, VIEW_TARGET_Y, 0);
-  leftCamera.position.set(-3, VIEW_TARGET_Y, 0);
+  leftCamera.position.set(-D, VIEW_TARGET_Y, 0);
   leftCamera.lookAt(0, VIEW_TARGET_Y, 0);
 
   controls.target.set(0, VIEW_TARGET_Y, 0);
-  const freeDistance = Math.max(sideHalfHeight, topHalfSize) * 1.8 + 1.0;
+  const freeAspect = viewLayout.free ? viewLayout.free.w / viewLayout.free.h : 1;
+  const freeDistance = viewOnlyMode
+    ? Math.max(sideHalfHeight, topHalfSize) * 2.4 * Math.max(1, 1 / freeAspect) // 縦長のセルでも横幅が収まるように遠ざける
+    : Math.max(sideHalfHeight, topHalfSize) * 1.8 + 1.0;
+  camera.near = viewOnlyMode ? freeDistance * 0.005 : 0.1;
+  camera.far = viewOnlyMode ? freeDistance * 40 : 100;
+  controls.minDistance = viewOnlyMode ? freeDistance * 0.1 : 1.2;
+  controls.maxDistance = viewOnlyMode ? freeDistance * 4 : 6;
   camera.position.set(0, VIEW_TARGET_Y + sideHalfHeight * 0.15, freeDistance);
+  camera.updateProjectionMatrix();
   controls.update();
 
   layoutViews();
@@ -337,6 +357,27 @@ boxerTexture.flipY = false;
 const boxerMat = new THREE.MeshStandardMaterial({ map: boxerTexture, roughness: 0.7 });
 const jointMat = new THREE.MeshStandardMaterial({ color: 0xd9a066, roughness: 0.6 });
 
+// ---------- 観賞モード(ボーンなしのモデルを見るだけ) ----------
+// 「ボーンが入っていないモデルも観賞用として読み込めるようにしたい」という依頼で追加した。
+// ボーン(スケルトン)を持たない静的メッシュのGLBは、以前は読み込みエラーにしていたが、
+// ポーズ編集・キーフレームは使えない代わりに、4分割ビューで見るだけの「観賞モード」で
+// 開くようにした。観賞モードの間は、ポーズ編集用のタイムライン・ボーン選択・モーション
+// 関連のメニューを隠し(body.view-only)、画面上部に「観賞モード」バッジを出す。
+// ボーン付きのモデル(ボクサー・リグ済みGLB)を読み込むと、自動的に通常モードへ戻る
+let viewOnlyMode = false;
+function defaultStatusText() {
+  return viewOnlyMode ? "観賞モード: ドラッグで回転・ピンチで拡大縮小" : "タップでボーン選択・ドラッグで回転";
+}
+function setViewOnlyMode(on) {
+  if (viewOnlyMode === on) return;
+  viewOnlyMode = on;
+  document.body.classList.toggle("view-only", on);
+  cursorMarker.visible = !on; // 3Dカーソル(基準点の印)は編集用なので、観賞モードでは隠す
+  if (!on) applyViewFraming(1.0, 1.15, 0.9); // 観賞モードで変えたカメラ距離・クリップ面・ズーム範囲を、通常の初期値へ戻す
+  statusEl.textContent = defaultStatusText();
+  resize(); // タイムラインを隠す/出すと3Dビュー領域の高さが変わるため
+}
+
 // ---------- 現在のモデルの破棄(GLBインポート/ボクサーへの差し替え共通) ----------
 // 「読み込んだモデルに差し替え」という方針のため、新しいモデルをrootへ
 // 追加する前に、現在表示中のモデル(ボーン・メッシュ・当たり判定プロキシ)を
@@ -363,9 +404,11 @@ function clearCurrentModel() {
     });
   }
   allMeshes = [];
+  root.position.set(0, 0, 0); // 観賞モードでは足元・中心を原点に合わせるため動かしている。次のモデルのために戻す
   poseKeyframes = [];
   currentTime = 0;
   rebuildSkeletonAndUI([]);
+  setViewOnlyMode(false);
 }
 
 // ---------- ボクサーモデルの(再)読み込み ----------
@@ -422,7 +465,7 @@ function loadBoxerModel() {
 
   applyViewFraming(1.0, 1.15, 0.9); // ボクサー用に手調整した元のカメラ・ビュー範囲に戻す
   statusEl.textContent = "ボクサーモデルを読み込みました";
-  setTimeout(() => { statusEl.textContent = "タップでボーン選択・ドラッグで回転"; }, 2000);
+  setTimeout(() => { statusEl.textContent = defaultStatusText(); }, 2000);
 }
 
 // ---------- GLBインポート(任意のボーン構成のモデルに差し替え) ----------
@@ -462,20 +505,35 @@ function reparentPreservingWorldTransform(obj, newParent) {
   localMatrix.decompose(obj.position, obj.quaternion, obj.scale);
 }
 
+// ボーンなしモデルを観賞モードで表示する。メッシュはワールド変形を保ったままrootの直下に
+// 付け替え、足元(最下部)と水平方向の中心を原点に合わせて、グリッドの上に立たせる
+function loadStaticModelForViewing(meshes) {
+  clearCurrentModel();
+  for (const m of meshes) {
+    reparentPreservingWorldTransform(m, root);
+    allMeshes.push(m);
+  }
+  root.position.set(0, 0, 0);
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(root);
+  if (!box.isEmpty()) {
+    const c = box.getCenter(new THREE.Vector3());
+    root.position.set(-c.x, -box.min.y, -c.z);
+    root.updateMatrixWorld(true);
+  }
+  setViewOnlyMode(true); // タイムラインが隠れて3Dビューが広がる(resizeまで済ませる)
+  fitViewToCurrentModel();
+}
+
 function loadModelFromGLTFScene(gltfScene) {
   gltfScene.updateMatrixWorld(true);
   const { bones, meshes, rootBones } = extractSkinnedContent(gltfScene);
   if (meshes.length === 0) throw new Error("メッシュが見つかりませんでした");
-  // ボーン(スケルトン)を持たない静的メッシュのGLBは、エラーなく読み込め
-  // てしまうとポーズを付ける対象が0個のまま現在のモデルを上書きしてしまい、
-  // 「読み込めたのに何も操作できない」という分かりにくい状態になる。
-  // それよりも、現在のモデルは差し替えずにはっきり理由を伝える方が親切
-  // なので、ここで明示的に失敗として扱う
+  // ボーン(スケルトン)を持たない静的メッシュのGLBは、ポーズを付ける対象がないため、
+  // 編集はできない「観賞モード」で開く(以前はここでエラーにしていた)
   if (bones.length === 0) {
-    throw new Error(
-      "ボーン(スケルトン)が見つかりませんでした。先にBlenderなどでリグ" +
-      "(ボーンの追加とスキニング)を済ませたGLBを読み込んでください。"
-    );
+    loadStaticModelForViewing(meshes);
+    return;
   }
 
   clearCurrentModel();
@@ -1705,7 +1763,7 @@ keyframeBtn.addEventListener("click", () => {
   addKeyframeAt(currentTime);
   pushUndo({ type: "keyframeAdd", time: currentTime, previous });
   statusEl.textContent = `${currentTime.toFixed(2)}s に姿勢+位置のキーフレームを保存しました(全${poseKeyframes.length}個)`;
-  setTimeout(() => { statusEl.textContent = "タップでボーン選択・ドラッグで回転"; }, 2000);
+  setTimeout(() => { statusEl.textContent = defaultStatusText(); }, 2000);
 });
 
 posePlayBtn.addEventListener("click", () => { posePlaying = true; });
@@ -1725,7 +1783,7 @@ copyPoseBtn.addEventListener("click", () => {
   copiedPose = snapshotPose();
   pastePoseBtn.disabled = false;
   statusEl.textContent = "現在のポーズをコピーしました";
-  setTimeout(() => { statusEl.textContent = "タップでボーン選択・ドラッグで回転"; }, 2000);
+  setTimeout(() => { statusEl.textContent = defaultStatusText(); }, 2000);
 });
 
 pastePoseBtn.addEventListener("click", () => {
@@ -1734,7 +1792,7 @@ pastePoseBtn.addEventListener("click", () => {
   applyPoseObject(copiedPose);
   pushUndo({ type: "pastePose", beforePose });
   statusEl.textContent = "ポーズを貼り付けました(+◆で保存しないと移動時に失われます)";
-  setTimeout(() => { statusEl.textContent = "タップでボーン選択・ドラッグで回転"; }, 2500);
+  setTimeout(() => { statusEl.textContent = defaultStatusText(); }, 2500);
 });
 
 const undoBtn = document.getElementById("undoBtn");
@@ -1745,7 +1803,7 @@ undoBtn.addEventListener("click", () => {
   const didUndo = performUndo();
   if (didUndo) {
     statusEl.textContent = "元に戻しました";
-    setTimeout(() => { statusEl.textContent = "タップでボーン選択・ドラッグで回転"; }, 1500);
+    setTimeout(() => { statusEl.textContent = defaultStatusText(); }, 1500);
   }
 });
 
@@ -1773,7 +1831,7 @@ deleteKeyframeBtn.addEventListener("click", () => {
   drawTimelineRuler();
   if (!posePlaying) applyPoseAtTime(currentTime);
   statusEl.textContent = "選択したキーフレームを削除しました";
-  setTimeout(() => { statusEl.textContent = "タップでボーン選択・ドラッグで回転"; }, 1500);
+  setTimeout(() => { statusEl.textContent = defaultStatusText(); }, 1500);
 });
 
 // 3Dモデルの書き出し(.glb)は、メッシュ・マテリアル・ボーン構造のみを
@@ -1797,7 +1855,7 @@ modelExportBtn.addEventListener("click", () => {
       a.remove();
       URL.revokeObjectURL(url);
       statusEl.textContent = "humanoid.glb を書き出しました(モデルのみ。モーションは⇩メニューから別途書き出せます)";
-      setTimeout(() => { statusEl.textContent = "タップでボーン選択・ドラッグで回転"; }, 3000);
+      setTimeout(() => { statusEl.textContent = defaultStatusText(); }, 3000);
     },
     (err) => {
       console.error(err);
@@ -2033,7 +2091,7 @@ animLoadBtn.addEventListener("click", () => {
   loadAnimationData(anim);
   animNameInputEl.value = anim.name;
   statusEl.textContent = `アニメーション「${anim.name}」をタイムラインへ読み込みました`;
-  setTimeout(() => { statusEl.textContent = "タップでボーン選択・ドラッグで回転"; }, 2500);
+  setTimeout(() => { statusEl.textContent = defaultStatusText(); }, 2500);
 });
 
 animExportBtn.addEventListener("click", () => {
@@ -2042,7 +2100,7 @@ animExportBtn.addEventListener("click", () => {
   const json = animationToExportJSON(currentAnimationData(name));
   downloadJSON(json, `${name}.json`);
   statusEl.textContent = `${name}.json を書き出しました(3Dモデルとは別ファイル)`;
-  setTimeout(() => { statusEl.textContent = "タップでボーン選択・ドラッグで回転"; }, 2500);
+  setTimeout(() => { statusEl.textContent = defaultStatusText(); }, 2500);
 });
 
 animImportBtn.addEventListener("click", () => { closeFileMenu(); animImportFileEl.click(); });
@@ -2083,7 +2141,7 @@ animImportFileEl.addEventListener("change", async () => {
       : "アニメーションJSONの読み込みに失敗しました";
     delay = 6000;
   }
-  setTimeout(() => { statusEl.textContent = "タップでボーン選択・ドラッグで回転"; }, delay);
+  setTimeout(() => { statusEl.textContent = defaultStatusText(); }, delay);
 });
 
 refreshAnimSelect();
@@ -2126,7 +2184,7 @@ for (const animName of BUILTIN_ANIMATIONS) {
         animSelectEl.value = anim.name;
         animNameInputEl.value = anim.name;
         statusEl.textContent = `アニメーション「${anim.name}」を読み込みました(▶で再生)`;
-        setTimeout(() => { statusEl.textContent = "タップでボーン選択・ドラッグで回転"; }, 3000);
+        setTimeout(() => { statusEl.textContent = defaultStatusText(); }, 3000);
       });
     })
     .catch((err) => console.error("同梱アニメーションの読み込みに失敗しました", err));
@@ -2155,16 +2213,18 @@ importModelFileEl.addEventListener("change", async () => {
       gltfLoader.parse(buffer, "", resolve, reject);
     });
     loadModelFromGLTFScene(gltf.scene);
-    statusEl.textContent = `「${file.name}」を読み込みました(ボーン${allBones.length}本)`;
+    statusEl.textContent = viewOnlyMode
+      ? `「${file.name}」を観賞モードで読み込みました(ボーンなし・ポーズ編集は使えません)`
+      : `「${file.name}」を読み込みました(ボーン${allBones.length}本)`;
   } catch (err) {
     console.error("GLBモデルの読み込みに失敗しました", err);
     statusEl.textContent = err && err.message
       ? `読み込めませんでした: ${err.message}`
       : "GLBモデルの読み込みに失敗しました";
-    setTimeout(() => { statusEl.textContent = "タップでボーン選択・ドラッグで回転"; }, 6000);
+    setTimeout(() => { statusEl.textContent = defaultStatusText(); }, 6000);
     return;
   }
-  setTimeout(() => { statusEl.textContent = "タップでボーン選択・ドラッグで回転"; }, 3000);
+  setTimeout(() => { statusEl.textContent = defaultStatusText(); }, 3000);
 });
 
 // 以前は🥊ボタンでボクサーへ戻せたが、ボタンを廃止した(ページを開き直すと
@@ -2205,7 +2265,9 @@ if (initialModelName && /^[\w-]+$/.test(initialModelName)) {
     .then((buffer) => new Promise((resolve, reject) => gltfLoader.parse(buffer, "", resolve, reject)))
     .then((gltf) => {
       loadModelFromGLTFScene(gltf.scene);
-      statusEl.textContent = `「${initialModelName}」を読み込みました(ボーン${allBones.length}本)`;
+      statusEl.textContent = viewOnlyMode
+        ? `「${initialModelName}」を観賞モードで読み込みました(ボーンなし)`
+        : `「${initialModelName}」を読み込みました(ボーン${allBones.length}本)`;
     })
     .catch((err) => {
       console.error("リグ済みモデルの読み込みに失敗しました", err);
@@ -2213,7 +2275,7 @@ if (initialModelName && /^[\w-]+$/.test(initialModelName)) {
       statusEl.textContent = `「${initialModelName}」の読み込みに失敗しました`;
     })
     .then(() => resolveInitialModelReady())
-    .finally(() => setTimeout(() => { statusEl.textContent = "タップでボーン選択・ドラッグで回転"; }, 3000));
+    .finally(() => setTimeout(() => { statusEl.textContent = defaultStatusText(); }, 3000));
 } else {
   loadBoxerModel(); // 初期表示は従来通りボクサーモデル
   resolveInitialModelReady();
@@ -2279,12 +2341,13 @@ window.__model = {
     gltfLoader.parse(buffer, "", (gltf) => {
       try {
         loadModelFromGLTFScene(gltf.scene);
-        resolve({ boneNames: allBones.map((b) => b.name), meshCount: allMeshes.length });
+        resolve({ boneNames: allBones.map((b) => b.name), meshCount: allMeshes.length, viewOnly: viewOnlyMode });
       } catch (err) {
         reject(err);
       }
     }, reject);
   }),
+  isViewOnly: () => viewOnlyMode,
   isImportBtnPresent: () => !!modelImportBtn,
   isResetBtnPresent: () => !!document.getElementById("resetModelBtn"),
 };

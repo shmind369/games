@@ -86,6 +86,30 @@
        同じ情報を常に示しているため、3Dビューを覆わないよう非表示にしている
        (main.jsが更新するselectedBoneLabel要素自体は互換のため残す) */
     #boneInfo { display: none; }
+
+    /* ---------- 観賞モード(ボーンなしモデル)----------
+       ポーズ編集に使うタイムライン・ボーン選択・モーション関連のメニューを隠し、
+       4分割ビューを画面いっぱいに使う。バッジで観賞モードであることを示す */
+    #viewOnlyBadge {
+      display: none;
+      position: absolute;
+      top: max(8px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 6;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(40, 70, 110, 0.85);
+      border: 1px solid rgba(140, 190, 255, 0.5);
+      color: #dcebff;
+      font-size: 12px;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    body.view-only #viewOnlyBadge { display: block; }
+    body.view-only #timelineDock,
+    body.view-only #timelineResizeHandle,
+    body.view-only .motionOnly { display: none !important; }
     #fileMenuBtn {
       flex: 0 0 auto;
       width: 40px;
@@ -376,21 +400,22 @@
         <button id="modelImportBtn" title="GLB/glTFモデルを読み込む(現在のモデルと差し替え。ボーン名・本数は問わない)">📥 モデルを読み込む(GLB)</button>
         <button id="modelExportBtn" title="3Dモデルを書き出す(.glb / メッシュ・マテリアル・ボーン構造のみ)">⇩ モデルを書き出す(GLB)</button>
         <input type="file" id="importModelFile" accept=".glb,.gltf,model/gltf-binary" style="display:none" />
-        <div class="menuSection">モーション</div>
-        <button id="animImportBtn" title="モーションを読み込む(このアプリのJSON、またはアニメーション入りのGLB/glTF)">📥 モーションを読み込む(JSON / GLB)</button>
+        <div class="menuSection motionOnly">モーション</div>
+        <button class="motionOnly" id="animImportBtn" title="モーションを読み込む(このアプリのJSON、またはアニメーション入りのGLB/glTF)">📥 モーションを読み込む(JSON / GLB)</button>
         <input type="file" id="animImportFile" accept=".json,application/json,.glb,.gltf,model/gltf-binary" style="display:none" />
-        <div class="menuRow">
+        <div class="menuRow motionOnly">
           <select id="animSelect">
             <option value="">(モーションなし)</option>
           </select>
           <button id="animLoadBtn" title="選んだモーションをタイムラインへ読み込む">開く</button>
         </div>
-        <div class="menuRow">
+        <div class="menuRow motionOnly">
           <input type="text" id="animNameInput" placeholder="モーション名(ファイル名)" />
           <button id="animExportBtn" title="現在のタイムラインをモーションJSONとして書き出す">💾 書き出し</button>
         </div>
       </div>
 
+      <div id="viewOnlyBadge">観賞モード(ボーンなし)</div>
       <div id="status">タップでボーン選択・ドラッグで回転</div>
     </div>
 
