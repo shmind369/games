@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Fighter Generator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=M+PLUS+1p:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: a fighting-game character-select / create-a-fighter screen
+   IDEA the fighter stands in a spotlit training-dojo ring; the panel is the edit menu of a versus game
+   PICTURE the live 3D fighter, full body, centred, in A-pose / T-pose / fighting stance
+   COLOUR near-black ground and panels, white ink, signal red as the leading colour, a single hot yellow for the random button
+   TYPE Dela Gothic One for the title and IDs, M PLUS 1p for everything else
+   LAYOUT portrait: header / preview (pose + view controls inside) / tabs / panel / action bar; wide screens put the panel beside the preview */
+:root{color-scheme:dark;--bg:#0f1114;--panel:#181b20;--panel2:#20242b;--ink:#f3f1ee;--sub:#a3a7b0;--line:#343a44;--red:#e8402f;--red-ink:#fff;--yel:#f5c518;--chip:#262b33;--sel:#3a1d1a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 "M PLUS 1p",system-ui,"Hiragino Sans",sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,input,select,textarea{font:inherit;color:inherit}
+#app{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto auto;grid-template-areas:"head" "view" "tabs" "panel" "act"}
+header{grid-area:head;display:flex;align-items:center;gap:10px;padding:calc(8px + env(safe-area-inset-top,0px)) max(14px,env(safe-area-inset-right,0px)) 8px max(14px,env(safe-area-inset-left,0px));background:var(--panel);border-bottom:2px solid var(--red)}
+header h1{margin:0;font:400 13px/1 "Dela Gothic One",sans-serif;letter-spacing:.02em;white-space:nowrap;flex:none}
+#fid{flex:1 1 0;font-size:12px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#fid b{font:400 14px "Dela Gothic One",sans-serif;color:var(--red);letter-spacing:.02em}
+.btn{flex:none;white-space:nowrap;min-width:44px;height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--chip);font-size:13px;font-weight:700;cursor:pointer}
+.btn[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff}
+#view{grid-area:view;position:relative;background:radial-gradient(ellipse at 50% 85%,#3a2a2a 0,#1c1d23 45%,#0d0e11 100%);overflow:hidden;touch-action:none}
+#view canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#loading{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(15,17,20,.92);padding:8px 14px;border-radius:10px;font-size:13px;font-weight:700}
+.seg{display:flex;gap:4px;background:rgba(24,27,32,.85);border:1px solid var(--line);border-radius:12px;padding:3px}
+.seg button{height:36px;min-width:44px;padding:0 10px;border:0;border-radius:9px;background:none;font-size:13px;font-weight:800;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--red);color:#fff}
+#poses{position:absolute;left:10px;top:10px}
+#views{position:absolute;left:10px;bottom:10px}
+#skel{position:absolute;right:10px;bottom:10px}
+#tag{position:absolute;right:12px;top:12px;text-align:right;pointer-events:none}
+#tag b{display:block;font:400 18px/1.15 "Dela Gothic One",sans-serif;color:var(--yel)}
+#tag span{font-size:12px;color:var(--sub)}
+#toast{position:absolute;left:50%;bottom:60px;transform:translateX(-50%);max-width:calc(100% - 24px);background:var(--ink);color:#16181c;padding:8px 14px;border-radius:10px;font-size:13px;opacity:0;transition:opacity .25s;pointer-events:none;text-align:center;z-index:3}
+#toast.on{opacity:1}
+nav#tabs{grid-area:tabs;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--panel);border-top:1px solid var(--line)}
+nav#tabs button{height:46px;border:0;background:none;font:400 14px "Dela Gothic One",sans-serif;letter-spacing:.04em;color:var(--sub);border-bottom:3px solid transparent;cursor:pointer}
+nav#tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--red)}
+#panel{grid-area:panel;height:clamp(150px,28vh,260px);overflow-y:auto;background:var(--panel2);padding:4px max(14px,env(safe-area-inset-left,0px)) 12px max(14px,env(safe-area-inset-right,0px));border-top:1px solid var(--line);overscroll-behavior:contain}
+.sec{margin-top:10px}
+.sec h2{margin:0 0 6px;font-size:13px;font-weight:700;color:var(--sub);display:flex;gap:8px;align-items:baseline}
+.sec h2 .n{font-weight:500;font-size:11px}
+.opts{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:44px;padding:6px 14px;border-radius:10px;border:2px solid var(--line);background:var(--chip);font-size:14px;font-weight:700;cursor:pointer}
+.chip[aria-pressed=true]{border-color:var(--red);background:var(--sel);color:#fff}
+.sl{display:grid;grid-template-columns:7.5em minmax(0,1fr) 3.2em;gap:10px;align-items:center;min-height:44px}
+.sl label{font-size:14px;font-weight:700}
+.sl output{text-align:right;font-variant-numeric:tabular-nums;color:var(--sub);font-size:13px}
+input[type=range]{width:100%;accent-color:var(--red);height:32px}
+.sw{width:44px;height:44px;border-radius:50%;border:3px solid var(--panel2);box-shadow:0 0 0 2px var(--line);cursor:pointer;padding:0}
+.sw[aria-pressed=true]{box-shadow:0 0 0 3px var(--red)}
+.pick{position:relative;width:44px;height:44px;border-radius:50%;box-shadow:0 0 0 2px var(--line);overflow:hidden;background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red)}
+.pick.on{box-shadow:0 0 0 3px var(--red)}
+.pick input{position:absolute;inset:-8px;width:60px;height:60px;opacity:0;cursor:pointer}
+.hex{font-size:12px;color:var(--sub);align-self:center;font-variant-numeric:tabular-nums}
+.field{display:grid;gap:4px;margin-top:10px}
+.field label{font-size:13px;font-weight:700;color:var(--sub)}
+.field input{width:100%;min-height:44px;border-radius:10px;border:1px solid var(--line);background:#13161a;padding:8px 12px;font-size:16px}
+.note{font-size:12px;color:var(--sub);margin:8px 0 0}
+#act{grid-area:act;display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:8px;padding:8px max(14px,env(safe-area-inset-right,0px)) calc(10px + env(safe-area-inset-bottom,0px)) max(14px,env(safe-area-inset-left,0px));background:var(--panel);border-top:1px solid var(--line)}
+#act button{height:52px;border-radius:12px;border:0;font-size:15px;font-weight:800;cursor:pointer}
+#act button:active,.chip:active,.btn:active{transform:translateY(1px)}
+#btnRandom{background:var(--yel);color:#1d1600;font:400 16px "Dela Gothic One",sans-serif}
+#btnSave{background:var(--red);color:#fff}
+#btnGlb{background:#3a3f4a;color:#fff}
+dialog{border:0;border-radius:16px;padding:0;width:min(460px,calc(100vw - 24px));max-height:calc(100% - 40px);color:var(--ink);background:var(--panel2)}
+dialog::backdrop{background:rgba(0,0,0,.65)}
+.dlg{padding:16px;display:flex;flex-direction:column;gap:12px;max-height:80vh;overflow:auto}
+.dlg h2{margin:0;font:400 17px "Dela Gothic One",sans-serif}
+.dlg .btns{display:flex;flex-wrap:wrap;gap:8px}
+.dlg .btns button,.dlg label.file{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--chip);font-weight:700;cursor:pointer;display:inline-flex;align-items:center}
+.dlg .primary{background:var(--red)!important;border-color:var(--red)!important;color:#fff}
+.dlg label.file input{display:none}
+.dlg textarea{width:100%;height:110px;border-radius:10px;border:1px solid var(--line);background:#13161a;padding:8px;font:12px/1.4 ui-monospace,Menlo,monospace}
+.roster{display:flex;flex-direction:column;gap:8px}
+.card{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:10px;align-items:center;background:var(--chip);border:1px solid var(--line);border-radius:12px;padding:8px}
+.card img{width:56px;height:56px;border-radius:8px;background:#1c1d23;object-fit:cover}
+.card .t{text-align:left;background:none;border:0;padding:0;cursor:pointer;min-height:44px;width:100%}
+.card .t b{display:block;font-size:15px}
+.card .t small{display:block;color:var(--sub);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .del{height:44px;min-width:44px;border-radius:10px;border:1px solid var(--line);background:none;cursor:pointer}
+.empty{color:var(--sub);font-size:13px}
+@media (min-width:900px) and (min-aspect-ratio:1/1){
+  #app{grid-template-columns:minmax(0,1fr) 420px;grid-template-rows:auto auto minmax(0,1fr) auto;grid-template-areas:"head head" "view tabs" "view panel" "view act"}
+  #panel{height:auto}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>FIGHTER GENERATOR</h1>
+    <span id="fid"><b>FTR-00000</b></span>
+    <button class="btn" id="btnLoad">読込</button>
+  </header>
+  <div id="view">
+    <div id="loading">読み込み中…</div>
+    <div class="seg" id="poses"><button data-p="A" aria-pressed="false">Aポーズ</button><button data-p="T" aria-pressed="false">Tポーズ</button><button data-p="stance" aria-pressed="true">構え</button></div>
+    <div id="tag"><b id="tagStyle">-</b><span id="tagName"></span></div>
+    <div class="seg" id="views"><button data-v="0">正面</button><button data-v="90">側面</button><button data-v="180">背面</button></div>
+    <button class="btn" id="skel" aria-pressed="false">骨格</button>
+    <div id="toast"></div>
+  </div>
+  <nav id="tabs" role="tablist"></nav>
+  <div id="panel" role="tabpanel"></div>
+  <div id="act">
+    <button id="btnRandom">RANDOM</button>
+    <button id="btnSave">保存</button>
+    <button id="btnGlb">GLB出力</button>
+  </div>
+</div>
+
+<dialog id="dlgLoad">
+  <div class="dlg">
+    <h2>保存したファイター</h2>
+    <div class="roster" id="roster"></div>
+    <div class="btns"><label class="file">JSONファイルを選ぶ<input type="file" id="fileIn" accept=".json,application/json"></label></div>
+    <textarea id="jsonIn" placeholder='{"parts":{...},"body":{...},"style":"karate", ...}'></textarea>
+    <div class="btns"><button class="primary" id="btnApplyJson">貼り付けたJSONで再現</button><button id="btnCloseLoad">閉じる</button></div>
+  </div>
+</dialog>
+<dialog id="dlgSave">
+  <div class="dlg">
+    <h2>保存しました</h2>
+    <p class="note" style="margin:0" id="saveNote"></p>
+    <textarea id="jsonOut" readonly></textarea>
+    <div class="btns"><button class="primary" id="btnDlJson">JSONファイルを保存</button><button id="btnCopyJson">コピー</button><button id="btnCloseSave">閉じる</button></div>
+  </div>
+</dialog>
+
+<script src="vendor/three.min.js"></script>
+<script src="vendor/GLTFLoader.js"></script>
+<script src="vendor/GLTFExporter.js"></script>
+<script src="vendor/OrbitControls.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
