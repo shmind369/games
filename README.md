@@ -41,7 +41,7 @@
 - [kung-fu-versus-3d](games/kung-fu-versus-3d) — Three.js製、中華娘でUSAボクサー(CPU)と戦う体力ゲージ制・奥行き移動ありのサイドビュー3D格闘ゲーム(スマホ縦画面)
 - [rubber-link](games/rubber-link) — 伸縮するゴム紐とアンカーで、引っ張る・伸びる・跳ね返る・飛び出すを楽しむ2Dラバーアクションのプロトタイプ(スマホタッチ操作、四角形キャラ)
 - [robot-duel-prototype](games/robot-duel-prototype) — Three.js製、1対1ロボット対戦ゲームの移動・旋回・慣性・カメラ検証プロトタイプ(ジャンプキャンセル式クイックターン、スマホ縦画面の移動パッド対応)
-- [npc-generator](games/npc-generator) — Three.js製、共通骨格のGLBパーツを組み合わせてデフォルメ3D NPCを自動生成するツールのプロトタイプ(ランダム生成・JSON保存/再現・GLB出力、ゲームではない)
+- [npc-generator](games/npc-generator) — Three.js製、共通骨格のGLBパーツを組み合わせてデフォルメ3D NPC(男女)を自動生成するツールのプロトタイプ(ランダム生成・JSON保存/再現・GLB出力、ゲームではない)
 - [monster-generator](games/monster-generator) — Three.js製、骨格テンプレート4種と共通パーツ73種をランダムに組み合わせて未知のモンスターを発見するツール(自動命名・名前シャッフル・モーション・図鑑・JSON保存/再現・GLB出力、ゲームではない)
 - [fighter-generator](games/fighter-generator) — Three.js製、共通リグにスキニングしたパーツと体格パラメータで格闘ゲーム用キャラクターを作るツールのプロトタイプ(A/Tポーズ・構え、JSON保存/再現、GLB出力、ゲームではない)
 

@@ -129,7 +129,7 @@
   }
   function custom(mat, bone, template, fn) { return { tpl: template, mat, bone, map: fn }; }
 
-  /* ---------------- body shape (S.s: 0 = base, 1 = stout) ---------------- */
+  /* ---------------- body shape (S.s: 0 = base, 1 = stout;  S.m: 0 = female build, 1 = male build) ---------------- */
   const K = (S, a, b) => lerp(a, b, S.s);
   const bump = (y, c, w) => Math.exp(-(((y - c) / w) ** 2));
   const TORSO = [ // bottom -> top : y, rx, rz, z
@@ -141,7 +141,9 @@
     let i = 0; while (i < TORSO.length - 2 && TORSO[i + 1][0] < y) i++;
     const a = TORSO[i], b = TORSO[i + 1], t = clamp((y - a[0]) / (b[0] - a[0]), 0, 1);
     const bl = bump(y, 0.87, 0.11);
-    const fx = 1 + S.s * (0.2 + 0.2 * bl), fz = 1 + S.s * (0.24 + 0.42 * bl);
+    const m = S.m || 0, sh = bump(y, 1.07, 0.06), rib = bump(y, 1.0, 0.09), hip = bump(y, 0.68, 0.05);
+    const fx = (1 + S.s * (0.2 + 0.2 * bl)) * (1 + m * (0.1 * sh + 0.06 * rib + 0.03 * bl - 0.1 * hip));
+    const fz = (1 + S.s * (0.24 + 0.42 * bl)) * (1 + m * (0.12 * rib + 0.05 * bl - 0.06 * hip));
     return [y, lerp(a[1], b[1], t) * fx, lerp(a[2], b[2], t) * fz, lerp(a[3], b[3], t) + S.s * 0.03 * bl];
   }
   const inflate = (r, d) => [r[0], r[1] + d, r[2] + d, r[3]];
@@ -154,11 +156,14 @@
     return [['Chest', 1]];
   };
   const SIDES = [[1, 'Left'], [-1, 'Right']];
-  const limb = S => ({
-    upArm: [K(S, 0.042, 0.054), K(S, 0.036, 0.046)], foreArm: [K(S, 0.035, 0.044), K(S, 0.03, 0.037)],
-    thigh: [K(S, 0.064, 0.085), K(S, 0.048, 0.06)], shin: [K(S, 0.047, 0.06), K(S, 0.036, 0.044)],
-    shoulder: K(S, 0.056, 0.07), neck: K(S, 0.043, 0.052),
-  });
+  const limb = S => {
+    const m = S.m || 0, a = 1 + 0.14 * m, l = 1 + 0.07 * m;
+    return {
+      upArm: [K(S, 0.042, 0.054) * a, K(S, 0.036, 0.046) * a], foreArm: [K(S, 0.035, 0.044) * a, K(S, 0.03, 0.037) * a],
+      thigh: [K(S, 0.064, 0.085) * l, K(S, 0.048, 0.06) * l], shin: [K(S, 0.047, 0.06) * l, K(S, 0.036, 0.044) * l],
+      shoulder: K(S, 0.056, 0.07) * (1 + 0.16 * m), neck: K(S, 0.043, 0.052) * (1 + 0.3 * m),
+    };
+  };
   const J = { sh: x => [x * 0.165, 1.075, 0], el: x => [x * 0.19, 0.87, 0], wr: x => [x * 0.213, 0.705, 0],
     hip: x => [x * 0.075, 0.72, 0], kn: x => [x * 0.08, 0.395, 0], an: x => [x * 0.08, 0.075, 0] };
   const shinR = (S, y) => { const L = limb(S).shin; return lerp(L[0], L[1], clamp((0.395 - y) / 0.32, 0, 1)); };
@@ -175,7 +180,7 @@
       out.push(ellipsoid('Skin', sd + 'Arm', [x * 0.148, 1.072, -0.003], [L.shoulder, L.shoulder * 0.9, L.shoulder]));
       out.push(capsule('Skin', sd + 'Arm', J.sh(x), J.el(x), L.upArm[0], L.upArm[1]));
       out.push(capsule('Skin', sd + 'ForeArm', J.el(x), J.wr(x), L.foreArm[0], L.foreArm[1]));
-      out.push(ellipsoid('Skin', sd + 'Hand', [x * 0.222, 0.648, 0.004], [K(S, 0.027, 0.031), 0.052, K(S, 0.04, 0.045)]));
+      out.push(ellipsoid('Skin', sd + 'Hand', [x * 0.222, 0.648, 0.004], [K(S, 0.027, 0.031) * (1 + 0.1 * (S.m || 0)), 0.052 * (1 + 0.06 * (S.m || 0)), K(S, 0.04, 0.045) * (1 + 0.1 * (S.m || 0))]));
       out.push(ellipsoid('Skin', sd + 'Hand', [x * 0.207, 0.672, 0.036], [0.014, 0.026, 0.015], [0, 0, x * 0.4]));
       out.push(capsule('Skin', sd + 'UpLeg', J.hip(x), J.kn(x), L.thigh[0], L.thigh[1]));
       out.push(capsule('Skin', sd + 'Leg', J.kn(x), J.an(x), L.shin[0], L.shin[1]));
@@ -272,6 +277,12 @@
       tuft([0, 1, 0.35], 0.07, 0.04), tuft([0.4, 0.9, 0.2], 0.06, 0.035), tuft([-0.4, 0.9, 0.2], 0.06, 0.035),
       tuft([0.2, 0.8, -0.5], 0.065, 0.04), tuft([-0.2, 0.8, -0.5], 0.065, 0.04), tuft([0, 0.5, -0.85], 0.06, 0.04),
     ],
+    spiky: () => [
+      hairShell(u => { const l = lerp(-0.2, 0.34 + 0.07 * Math.cos(u.x * 16), sstep(-0.15, 0.55, u.z)); return sstep(l - 0.05, l + 0.05, u.y); }, u => 1 + 0.05 * Math.max(0, u.y) ** 2),
+      ...[[0, 1, 0.45], [0.35, 0.95, 0.35], [-0.35, 0.95, 0.35], [0.65, 0.7, 0.2], [-0.65, 0.7, 0.2], [0.2, 1, -0.1], [-0.2, 1, -0.1], [0, 0.85, -0.55], [0.4, 0.75, -0.5], [-0.4, 0.75, -0.5]]
+        .map(d => tuft(d, 0.11, 0.045)),
+    ],
+    buzz: () => [hairShell(u => { const l = lerp(-0.05, 0.46, sstep(-0.15, 0.55, u.z)); return sstep(l - 0.05, l + 0.05, u.y); }, () => 0.955)],
     ponytail: () => {
       const Y = HC[1];
       return [
@@ -320,11 +331,12 @@
     ];
   }
   function tunicPrims(S) {
-    const out = [], d = 0.014, hip = cr(0.7, S, d);
+    const out = [], d = 0.014, dm = 0.035 * (S.m || 0), hip = cr(0.7, S, d + dm), mg = 1 + 0.12 * (S.m || 0);   // male hips are narrower but the thighs thicker: widen the skirt to keep them covered
+    const sr = (y, fx, fz) => scaleRing(hip, y, fx * mg, fz * mg);
     out.push(loft('Cloth_Main', torsoW, [
       [1.145, K(S, 0.06, 0.068), K(S, 0.054, 0.062), -0.005], cr(1.12, S, d), cr(1.08, S, d), cr(1.03, S, d), cr(0.98, S, d),
-      cr(0.92, S, d), cr(0.86, S, d), cr(0.8, S, d), cr(0.74, S, d), cr(0.69, S, d),
-      scaleRing(hip, 0.63, 1.08, 1.15), scaleRing(hip, 0.56, 1.22, 1.35), scaleRing(hip, 0.49, 1.32, 1.5), scaleRing(hip, 0.475, 1.33, 1.51),
+      cr(0.92, S, d), cr(0.86, S, d), cr(0.8, S, d), cr(0.74, S, d + dm * 0.45), cr(0.69, S, d + dm),
+      sr(0.63, 1.08, 1.15), sr(0.56, 1.22, 1.35), sr(0.49, 1.32, 1.5), sr(0.475, 1.33, 1.51),
     ], 36));
     out.push(band(0.775, 0.825, S, 0.024, 'Leather'));
     out.push(ellipsoid('Accent', 'Hips', [0, 0.8, frontZ(0.8, S, 0.03)], [0.022, 0.018, 0.008]));
@@ -338,6 +350,24 @@
     }
     return out;
   }
+  function shirtPrims(S) {      // short-sleeved shirt (tucked in) + trousers + boots
+    const out = [], d = 0.012, L0 = limb(S), dp = 0.022;
+    out.push(loft('Cloth_Main', torsoW, [
+      [1.145, L0.neck + 0.014, L0.neck + 0.012, -0.005], cr(1.12, S, d), cr(1.08, S, d), cr(1.03, S, d), cr(0.98, S, d), cr(0.92, S, d), cr(0.86, S, d), cr(0.8, S, d + 0.004), cr(0.77, S, d + 0.006),
+    ], 36));
+    out.push(tube('Cloth_Sub', chainNeck(), [0, 1.125, -0.004], [0, 1.16, -0.004], L0.neck + 0.016, L0.neck + 0.011, 16));    // collar
+    out.push(loft('Cloth_Sub', torsoW, [cr(0.81, S, dp), cr(0.77, S, dp), cr(0.73, S, dp), cr(0.69, S, dp), cr(0.65, S, dp), [0.612, 0.05, 0.045, 0]], 36));
+    out.push(band(0.775, 0.825, S, 0.03, 'Leather'));
+    out.push(ellipsoid('Accent', 'Hips', [0, 0.8, frontZ(0.8, S, 0.036)], [0.022, 0.018, 0.008]));
+    for (const [x, sd] of SIDES) {
+      out.push(...sleeveUpper(S, x, sd, 0.013, 'Cloth_Main', 0.93));
+      out.push(capsule('Cloth_Sub', sd + 'UpLeg', J.hip(x), J.kn(x), L0.thigh[0] + 0.016, L0.thigh[1] + 0.016));
+      out.push(tube('Cloth_Sub', sd + 'Leg', [x * 0.08, 0.41, 0], [x * 0.08, 0.2, 0], shinR(S, 0.41) + 0.016, shinR(S, 0.2) + 0.018));
+      out.push(...boots(S, x, sd, 0.2));
+    }
+    return out;
+  }
+  const chainNeck = () => 'Neck';
   function dressRings(S) {
     const d = 0.012, hip = cr(0.7, S, d);
     return [
@@ -406,6 +436,14 @@
       ellipsoid('Accent_Cloth', 'Head', [-0.025, Y - 0.005, -0.188], [0.018, 0.045, 0.008], [0.35, 0, 0.3]),
     ];
   }
+  function beardPrims() {
+    const Y = HC[1];
+    return [
+      ellipsoid('Hair', 'Head', [0, Y - 0.136, 0.07], [0.078, 0.05, 0.068]),
+      ellipsoid('Hair', 'Head', [0.062, Y - 0.1, 0.03], [0.034, 0.055, 0.075], [0, 0, 0.15]), ellipsoid('Hair', 'Head', [-0.062, Y - 0.1, 0.03], [0.034, 0.055, 0.075], [0, 0, -0.15]),
+      ellipsoid('Hair', 'Head', [0.03, Y - 0.05, 0.128], [0.036, 0.012, 0.014], [0, 0, 0.22]), ellipsoid('Hair', 'Head', [-0.03, Y - 0.05, 0.128], [0.036, 0.012, 0.014], [0, 0, -0.22]),
+    ];
+  }
   function scarfPrims(S) {
     const zf = frontZ(1.0, S, 0.03);
     return [
@@ -416,8 +454,10 @@
 
   /* ---------------- part catalogue ---------------- */
   const PARTS = [
-    { file: 'body/body_01.glb', meta: { category: 'body', id: 'body_01', name: '標準', fit: {} }, prims: () => bodyPrims({ s: 0 }) },
-    { file: 'body/body_02.glb', meta: { category: 'body', id: 'body_02', name: 'がっしり', fit: { Stout: 1 } }, prims: () => bodyPrims({ s: 1 }) },
+    { file: 'body/body_01.glb', meta: { category: 'body', id: 'body_01', name: '女性・標準', fit: {} }, prims: () => bodyPrims({ s: 0 }) },
+    { file: 'body/body_02.glb', meta: { category: 'body', id: 'body_02', name: '女性・がっしり', fit: { Stout: 1 } }, prims: () => bodyPrims({ s: 1 }) },
+    { file: 'body/body_03.glb', meta: { category: 'body', id: 'body_03', name: '男性・標準', fit: { Male: 1 } }, prims: () => bodyPrims({ s: 0, m: 1 }) },
+    { file: 'body/body_04.glb', meta: { category: 'body', id: 'body_04', name: '男性・がっしり', fit: { Male: 1, Stout: 1 } }, prims: () => bodyPrims({ s: 1, m: 1 }) },
     { file: 'heads/head_01.glb', meta: { category: 'head', id: 'head_01', name: 'まる顔' }, prims: () => headPrims('round', EARS.pointed) },
     { file: 'heads/head_02.glb', meta: { category: 'head', id: 'head_02', name: '面長' }, prims: () => headPrims('long', EARS.long) },
     { file: 'heads/head_03.glb', meta: { category: 'head', id: 'head_03', name: '角あご' }, prims: () => headPrims('square', EARS.small) },
@@ -429,10 +469,14 @@
     { file: 'hair/hair_01.glb', meta: { category: 'hair', id: 'hair_01', name: 'ショート' }, prims: HAIR.short },
     { file: 'hair/hair_02.glb', meta: { category: 'hair', id: 'hair_02', name: 'ポニーテール' }, prims: HAIR.ponytail },
     { file: 'hair/hair_03.glb', meta: { category: 'hair', id: 'hair_03', name: 'ボブ＋おだんご' }, prims: HAIR.bob },
+    { file: 'hair/hair_04.glb', meta: { category: 'hair', id: 'hair_04', name: 'ツンツン' }, prims: HAIR.spiky },
+    { file: 'hair/hair_05.glb', meta: { category: 'hair', id: 'hair_05', name: '刈り上げ' }, prims: HAIR.buzz },
     { file: 'clothes/clothes_01.glb', meta: { category: 'clothes', id: 'clothes_01', name: '旅人のチュニック' }, prims: tunicPrims, shaped: true },
-    { file: 'clothes/clothes_02.glb', meta: { category: 'clothes', id: 'clothes_02', name: '村娘のワンピース' }, prims: dressPrims, shaped: true },
+    { file: 'clothes/clothes_02.glb', meta: { category: 'clothes', id: 'clothes_02', name: '村娘のワンピース', excludes: { body: ['body_03', 'body_04'] } }, prims: dressPrims, shaped: true },
     { file: 'clothes/clothes_03.glb', meta: { category: 'clothes', id: 'clothes_03', name: '農夫のオーバーオール' }, prims: overallPrims, shaped: true },
+    { file: 'clothes/clothes_04.glb', meta: { category: 'clothes', id: 'clothes_04', name: '旅の若者のシャツ' }, prims: shirtPrims, shaped: true },
     { file: 'accessories/acc_01.glb', meta: { category: 'accessory', id: 'acc_01', name: 'バンダナ', excludes: { hair: ['hair_03'] } }, prims: bandanaPrims },
+    { file: 'accessories/acc_03.glb', meta: { category: 'accessory', id: 'acc_03', name: 'あごひげ', excludes: { body: ['body_01', 'body_02'] } }, prims: beardPrims },
     { file: 'accessories/acc_02.glb', meta: { category: 'accessory', id: 'acc_02', name: 'マフラー' }, prims: scarfPrims, shaped: true },
   ];
 
@@ -451,18 +495,18 @@
     }
     return out;
   }
-  function buildGeometry(prims0, prims1) {
+  function buildGeometry(prims0, variants) {
     const boneIdx = {}; RIG.bones.forEach((b, i) => boneIdx[b.name] = i);
     const matOrder = [];
     prims0.forEach(p => { if (!matOrder.includes(p.mat)) matOrder.push(p.mat); });
     const order = []; matOrder.forEach(m => prims0.forEach((p, i) => { if (p.mat === m) order.push(i); }));
-    const P = [], N = [], SI = [], SW = [], M = [], IDX = [], groups = [];
-    let vbase = 0, hasMorph = false;
+    const P = [], N = [], SI = [], SW = [], M = variants.map(() => []), IDX = [], groups = [], used = variants.map(() => false);
+    let vbase = 0;
     for (const m of matOrder) {
       const gStart = IDX.length;
       for (const i of order) {
         const pr = prims0[i]; if (pr.mat !== m) continue;
-        const pos0 = primPositions(pr), pos1 = prims1 ? primPositions(prims1[i]) : pos0;
+        const pos0 = primPositions(pr), vpos = variants.map(va => primPositions(va.prims[i]));
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.BufferAttribute(pos0, 3)); g.setIndex(pr.tpl.index.clone());
         g.computeVertexNormals();
@@ -470,9 +514,11 @@
         for (let k = 0; k < n; k++) {
           const x = pos0[k * 3], y = pos0[k * 3 + 1], z = pos0[k * 3 + 2];
           P.push(x, y, z); N.push(nrm[k * 3], nrm[k * 3 + 1], nrm[k * 3 + 2]);
-          const d0 = pos1[k * 3] - x, d1 = pos1[k * 3 + 1] - y, d2 = pos1[k * 3 + 2] - z;
-          if (Math.abs(d0) + Math.abs(d1) + Math.abs(d2) > 1e-6) hasMorph = true;
-          M.push(d0, d1, d2);
+          variants.forEach((va, vi) => {
+            const d0 = vpos[vi][k * 3] - x, d1 = vpos[vi][k * 3 + 1] - y, d2 = vpos[vi][k * 3 + 2] - z;
+            if (Math.abs(d0) + Math.abs(d1) + Math.abs(d2) > 1e-6) used[vi] = true;
+            M[vi].push(d0, d1, d2);
+          });
           let w = typeof pr.bone === 'function' ? pr.bone(new V3(x, y, z)) : [[pr.bone, 1]];
           w = w.filter(e => e[1] > 1e-4).slice(0, 4);
           const sum = w.reduce((a, e) => a + e[1], 0);
@@ -493,11 +539,13 @@
     geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(SW, 4));
     geo.setIndex(IDX);
     groups.forEach(g => geo.addGroup(g[0], g[1], g[2]));
-    if (hasMorph) {
-      const a = new THREE.Float32BufferAttribute(M, 3); a.name = 'Stout';
-      geo.morphAttributes.position = [a]; geo.morphTargetsRelative = true;
+    const morphNames = [];
+    if (used.some(Boolean)) {
+      geo.morphAttributes.position = [];
+      variants.forEach((va, vi) => { if (!used[vi]) return; const a = new THREE.Float32BufferAttribute(M[vi], 3); a.name = va.name; geo.morphAttributes.position.push(a); morphNames.push(va.name); });
+      geo.morphTargetsRelative = true;
     }
-    return { geo, matOrder, hasMorph };
+    return { geo, matOrder, morphNames };
   }
   function makeSkeleton() {
     const bones = {}, list = [];
@@ -512,17 +560,18 @@
   }
   const MESH_NAMES = { body: 'Body_Mesh', head: 'Head_Mesh', eyes: 'Eye_Mesh', brows: 'Brow_Mesh', hair: 'Hair_Mesh', clothes: 'Clothing_Mesh', accessory: 'Accessory_Mesh' };
   function buildPartObject(def) {
-    const prims0 = def.prims({ s: 0 }), prims1 = def.shaped ? def.prims({ s: 1 }) : null;
-    const { geo, matOrder, hasMorph } = buildGeometry(prims0, prims1);
+    // shaped parts (clothes, scarf) follow the body type through morph targets: Stout and Male
+    const prims0 = def.prims({ s: 0, m: 0 }), variants = def.shaped ? [{ name: 'Stout', prims: def.prims({ s: 1, m: 0 }) }, { name: 'Male', prims: def.prims({ s: 0, m: 1 }) }] : [];
+    const { geo, matOrder, morphNames } = buildGeometry(prims0, variants);
     const sk = makeSkeleton();
     const root = new THREE.Group(); root.name = 'Part';
     root.add(sk.root); root.updateMatrixWorld(true);
     const mesh = new THREE.SkinnedMesh(geo, matOrder.map(makeMaterial));
     mesh.name = MESH_NAMES[def.meta.category] || 'Part_Mesh';
-    if (hasMorph) { mesh.updateMorphTargets(); mesh.morphTargetDictionary = { Stout: 0 }; }
+    if (morphNames.length) { mesh.updateMorphTargets(); mesh.morphTargetDictionary = {}; morphNames.forEach((n, i) => mesh.morphTargetDictionary[n] = i); }
     root.add(mesh);
     mesh.bind(new THREE.Skeleton(sk.list), new THREE.Matrix4());
-    root.userData.npcPart = Object.assign({}, def.meta, hasMorph ? { morphs: ['Stout'] } : {});
+    root.userData.npcPart = Object.assign({}, def.meta, morphNames.length ? { morphs: morphNames } : {});
     return root;
   }
   function exportGLB(obj) {

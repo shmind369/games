@@ -114,15 +114,32 @@
     "body": [
       {
         "id": "body_01",
-        "name": "標準",
+        "name": "女性・標準",
         "file": "body/body_01.glb",
         "fit": {}
       },
       {
         "id": "body_02",
-        "name": "がっしり",
+        "name": "女性・がっしり",
         "file": "body/body_02.glb",
         "fit": {
+          "Stout": 1
+        }
+      },
+      {
+        "id": "body_03",
+        "name": "男性・標準",
+        "file": "body/body_03.glb",
+        "fit": {
+          "Male": 1
+        }
+      },
+      {
+        "id": "body_04",
+        "name": "男性・がっしり",
+        "file": "body/body_04.glb",
+        "fit": {
+          "Male": 1,
           "Stout": 1
         }
       }
@@ -188,6 +205,16 @@
         "id": "hair_03",
         "name": "ボブ＋おだんご",
         "file": "hair/hair_03.glb"
+      },
+      {
+        "id": "hair_04",
+        "name": "ツンツン",
+        "file": "hair/hair_04.glb"
+      },
+      {
+        "id": "hair_05",
+        "name": "刈り上げ",
+        "file": "hair/hair_05.glb"
       }
     ],
     "clothes": [
@@ -196,15 +223,23 @@
         "name": "旅人のチュニック",
         "file": "clothes/clothes_01.glb",
         "morphs": [
-          "Stout"
+          "Stout",
+          "Male"
         ]
       },
       {
         "id": "clothes_02",
         "name": "村娘のワンピース",
         "file": "clothes/clothes_02.glb",
+        "excludes": {
+          "body": [
+            "body_03",
+            "body_04"
+          ]
+        },
         "morphs": [
-          "Stout"
+          "Stout",
+          "Male"
         ]
       },
       {
@@ -212,7 +247,17 @@
         "name": "農夫のオーバーオール",
         "file": "clothes/clothes_03.glb",
         "morphs": [
-          "Stout"
+          "Stout",
+          "Male"
+        ]
+      },
+      {
+        "id": "clothes_04",
+        "name": "旅の若者のシャツ",
+        "file": "clothes/clothes_04.glb",
+        "morphs": [
+          "Stout",
+          "Male"
         ]
       }
     ],
@@ -237,8 +282,20 @@
         "name": "マフラー",
         "file": "accessories/acc_02.glb",
         "morphs": [
-          "Stout"
+          "Stout",
+          "Male"
         ]
+      },
+      {
+        "id": "acc_03",
+        "name": "あごひげ",
+        "file": "accessories/acc_03.glb",
+        "excludes": {
+          "body": [
+            "body_01",
+            "body_02"
+          ]
+        }
       }
     ]
   }
