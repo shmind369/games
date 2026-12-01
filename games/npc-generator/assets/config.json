@@ -1,0 +1,20 @@
+{
+  "title": "NPC GENERATOR",
+  "rig": "rig.json",
+  "tabs": ["FACE", "HAIR", "BODY", "CLOTHES", "COLOR"],
+  "categories": [
+    { "id": "body", "label": "体格", "tab": "BODY", "dir": "body", "mesh": "Body_Mesh" },
+    { "id": "head", "label": "頭部", "tab": "FACE", "dir": "heads", "mesh": "Head_Mesh" },
+    { "id": "eyes", "label": "目", "tab": "FACE", "dir": "eyes", "mesh": "Eye_Mesh" },
+    { "id": "brows", "label": "眉", "tab": "FACE", "dir": "brows", "mesh": "Brow_Mesh" },
+    { "id": "hair", "label": "髪型", "tab": "HAIR", "dir": "hair", "mesh": "Hair_Mesh" },
+    { "id": "clothes", "label": "衣装", "tab": "CLOTHES", "dir": "clothes", "mesh": "Clothing_Mesh" },
+    { "id": "accessory", "label": "アクセサリー", "tab": "CLOTHES", "dir": "accessories", "mesh": "Accessories", "optional": true }
+  ],
+  "colors": {
+    "skinColor": { "label": "肌色", "materials": ["Skin"], "options": ["#F3CFAE", "#E8B995", "#B77B55"] },
+    "hairColor": { "label": "髪色", "materials": ["Hair"], "options": ["#563B2B", "#2B2220", "#D9B66E", "#B4553A"] },
+    "eyeColor": { "label": "瞳の色", "materials": ["Iris"], "options": ["#4A3326", "#2E5A8C", "#3E7A4A"] },
+    "clothColor": { "label": "服の色", "materials": ["Cloth_Main"], "options": ["#4F7FB8", "#5E8A47", "#B5503F", "#C9A14E", "#7A5C9A"] }
+  }
+}

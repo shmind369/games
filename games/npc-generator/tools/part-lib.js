@@ -1,0 +1,528 @@
+/*
+ * NPC GENERATOR - part asset builder (runs in a browser page, see build-assets.html)
+ *
+ * Every part is built from simple primitives that are mapped from shared templates,
+ * so the "base" and "stout" versions of a part always have identical topology.
+ * That lets clothes carry a "Stout" morph target that follows the body type.
+ *
+ * Every part is exported as a SkinnedMesh bound to the common rig (RIG below):
+ * same bone names, same hierarchy, same rest pose. The app rebinds each part to its
+ * own master skeleton by bone name, so any GLB built against this rig can be dropped in.
+ */
+(function () {
+  'use strict';
+  const V3 = THREE.Vector3;
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+  /* ---------------- common rig (world-space rest positions, metres, +Z = front) ---------------- */
+  const RIG = { version: 1, bones: [
+    ['Hips', null, [0, 0.74, 0]],
+    ['Spine', 'Hips', [0, 0.84, 0]],
+    ['Chest', 'Spine', [0, 0.97, 0]],
+    ['Neck', 'Chest', [0, 1.12, 0]],
+    ['Head', 'Neck', [0, 1.20, 0]],
+    ['LeftShoulder', 'Chest', [0.06, 1.08, 0]],
+    ['LeftArm', 'LeftShoulder', [0.165, 1.075, 0]],
+    ['LeftForeArm', 'LeftArm', [0.19, 0.87, 0]],
+    ['LeftHand', 'LeftForeArm', [0.213, 0.705, 0]],
+    ['RightShoulder', 'Chest', [-0.06, 1.08, 0]],
+    ['RightArm', 'RightShoulder', [-0.165, 1.075, 0]],
+    ['RightForeArm', 'RightArm', [-0.19, 0.87, 0]],
+    ['RightHand', 'RightForeArm', [-0.213, 0.705, 0]],
+    ['LeftUpLeg', 'Hips', [0.075, 0.71, 0]],
+    ['LeftLeg', 'LeftUpLeg', [0.08, 0.395, 0]],
+    ['LeftFoot', 'LeftLeg', [0.08, 0.075, 0]],
+    ['RightUpLeg', 'Hips', [-0.075, 0.71, 0]],
+    ['RightLeg', 'RightUpLeg', [-0.08, 0.395, 0]],
+    ['RightFoot', 'RightLeg', [-0.08, 0.075, 0]],
+  ].map(([name, parent, position]) => ({ name, parent, position })) };
+
+  /* ---------------- materials (names are the contract the app uses for colour slots) ---------------- */
+  const MATS = {
+    Skin: { color: 0xE8B995 },
+    Blush: { color: 0xF08C7A, transparent: true, opacity: 0.45 },
+    Mouth: { color: 0x8E4038 },
+    Hair: { color: 0x563B2B },
+    Eye_White: { color: 0xFFFFFF, emissive: 0x555555 },
+    Iris: { color: 0x4A3326 },
+    Highlight: { color: 0xFFFFFF, emissive: 0xFFFFFF },
+    Lash: { color: 0x2A1D18 },
+    Cloth_Main: { color: 0x4F7FB8, side: THREE.DoubleSide },
+    Cloth_Sub: { color: 0xE6DCC4, side: THREE.DoubleSide },
+    Leather: { color: 0x6B4A32, side: THREE.DoubleSide },
+    Accent: { color: 0xD8B04A },
+    Accent_Cloth: { color: 0xB8433A, side: THREE.DoubleSide },
+  };
+  function makeMaterial(name) {
+    const d = MATS[name];
+    const m = new THREE.MeshStandardMaterial({ name, color: d.color, roughness: 0.85, metalness: 0,
+      side: d.side || THREE.FrontSide, transparent: !!d.transparent, opacity: d.opacity == null ? 1 : d.opacity });
+    if (d.emissive) m.emissive = new THREE.Color(d.emissive);
+    return m;
+  }
+
+  /* ---------------- templates (unit shapes, merged so seams are welded) ---------------- */
+  const tplCache = {};
+  function weld(g) {
+    g.deleteAttribute('uv'); g.deleteAttribute('normal');
+    return THREE.BufferGeometryUtils.mergeVertices(g, 1e-5);
+  }
+  const tpl = {
+    sphere: (w = 24, h = 16) => tplCache['s' + w + h] || (tplCache['s' + w + h] = weld(new THREE.SphereGeometry(1, w, h))),
+    cyl: (seg, rings) => tplCache['c' + seg + '_' + rings] || (tplCache['c' + seg + '_' + rings] = weld(new THREE.CylinderGeometry(1, 1, 1, seg, rings, true))),
+    torus: () => tplCache.t || (tplCache.t = weld(new THREE.TorusGeometry(1, 0.14, 10, 48))),
+  };
+
+  /* ---------------- primitive mappers ---------------- */
+  const v = (a) => new V3(a[0], a[1], a[2]);
+  function basis(dir) {
+    const d = dir.clone().normalize();
+    const ref = Math.abs(d.z) < 0.9 ? new V3(0, 0, 1) : new V3(1, 0, 0);
+    const u = new V3().crossVectors(d, ref).normalize();
+    const w = new V3().crossVectors(u, d).normalize();      // right-handed: (u, d, w) ~ (x, y, z)
+    return { d, u, w };
+  }
+  function ellipsoid(mat, bone, c, r, rot, seg) {
+    const e = new THREE.Euler(rot ? rot[0] : 0, rot ? rot[1] : 0, rot ? rot[2] : 0, 'YXZ');
+    return { tpl: tpl.sphere(seg ? seg[0] : 24, seg ? seg[1] : 16), mat, bone,
+      map: p => new V3(p.x * r[0], p.y * r[1], p.z * r[2]).applyEuler(e).add(v(c)) };
+  }
+  function capsule(mat, bone, a, b, r1, r2) {
+    const A = v(a), B = v(b), D = B.clone().sub(A), { d, u, w } = basis(D);
+    return { tpl: tpl.sphere(20, 14), mat, bone, map: p => {
+      let C, r;
+      if (Math.abs(p.y) < 1e-6) { C = A.clone().lerp(B, 0.5); r = (r1 + r2) / 2; }
+      else if (p.y > 0) { C = B; r = r2; } else { C = A; r = r1; }
+      return C.clone().addScaledVector(d, p.y * r).addScaledVector(u, p.x * r).addScaledVector(w, p.z * r);
+    } };
+  }
+  function tube(mat, bone, a, b, r1, r2, seg) {
+    const A = v(a), B = v(b), D = B.clone().sub(A), { u, w } = basis(D);
+    return { tpl: tpl.cyl(seg || 18, 2), mat, bone, map: p => {
+      const t = 0.5 - p.y, r = lerp(r1, r2, t);
+      return A.clone().addScaledVector(D, t).addScaledVector(u, p.x * r).addScaledVector(w, p.z * r);
+    } };
+  }
+  // rings: [[y, rx, rz, zOffset], ...] from top to bottom
+  function loft(mat, bone, rings, seg) {
+    const n = rings.length;
+    return { tpl: tpl.cyl(seg || 28, n - 1), mat, bone, map: p => {
+      const i = clamp(Math.round((0.5 - p.y) * (n - 1)), 0, n - 1), R = rings[i];
+      const th = Math.atan2(p.x, p.z);
+      return new V3(R[1] * Math.sin(th), R[0], R[2] * Math.cos(th) + (R[3] || 0));
+    } };
+  }
+  function torus(mat, bone, c, rx, rz, thick, rot) {
+    const e = new THREE.Euler(rot ? rot[0] : 0, rot ? rot[1] : 0, rot ? rot[2] : 0, 'YXZ');
+    const k = thick / 0.14;
+    return { tpl: tpl.torus(), mat, bone, map: p => {
+      // template ring lies in XY; rotate onto XZ (proper rotation: (x,y,z)->(x,-z,y))
+      const ring = Math.hypot(p.x, p.y), ang = Math.atan2(p.y, p.x), tubeOff = ring - 1;
+      const cx = Math.cos(ang), cz = Math.sin(ang);
+      const base = new V3(cx * rx, 0, cz * rz);
+      const outward = new V3(cx * rz, 0, cz * rx).normalize();
+      const pt = base.addScaledVector(outward, tubeOff * k).add(new V3(0, -p.z * k, 0));
+      return pt.applyEuler(e).add(v(c));
+    } };
+  }
+  function custom(mat, bone, template, fn) { return { tpl: template, mat, bone, map: fn }; }
+
+  /* ---------------- body shape (S.s: 0 = base, 1 = stout) ---------------- */
+  const K = (S, a, b) => lerp(a, b, S.s);
+  const bump = (y, c, w) => Math.exp(-(((y - c) / w) ** 2));
+  const TORSO = [ // bottom -> top : y, rx, rz, z
+    [0.612, 0.035, 0.03, 0], [0.63, 0.095, 0.075, 0], [0.665, 0.125, 0.09, 0], [0.71, 0.137, 0.096, 0],
+    [0.77, 0.131, 0.091, 0.002], [0.84, 0.119, 0.084, 0.006], [0.91, 0.122, 0.086, 0.009], [0.98, 0.134, 0.09, 0.009],
+    [1.04, 0.142, 0.088, 0.002], [1.085, 0.132, 0.077, -0.004], [1.115, 0.1, 0.062, -0.005], [1.135, 0.05, 0.042, -0.005],
+  ];
+  function torsoAt(y, S) {
+    let i = 0; while (i < TORSO.length - 2 && TORSO[i + 1][0] < y) i++;
+    const a = TORSO[i], b = TORSO[i + 1], t = clamp((y - a[0]) / (b[0] - a[0]), 0, 1);
+    const bl = bump(y, 0.87, 0.11);
+    const fx = 1 + S.s * (0.2 + 0.2 * bl), fz = 1 + S.s * (0.24 + 0.42 * bl);
+    return [y, lerp(a[1], b[1], t) * fx, lerp(a[2], b[2], t) * fz, lerp(a[3], b[3], t) + S.s * 0.03 * bl];
+  }
+  const inflate = (r, d) => [r[0], r[1] + d, r[2] + d, r[3]];
+  const torsoW = p => {
+    const y = p.y;
+    if (y < 0.78) return [['Hips', 1]];
+    if (y < 0.86) { const t = (y - 0.78) / 0.08; return [['Hips', 1 - t], ['Spine', t]]; }
+    if (y < 0.94) return [['Spine', 1]];
+    if (y < 0.99) { const t = (y - 0.94) / 0.05; return [['Spine', 1 - t], ['Chest', t]]; }
+    return [['Chest', 1]];
+  };
+  const SIDES = [[1, 'Left'], [-1, 'Right']];
+  const limb = S => ({
+    upArm: [K(S, 0.042, 0.054), K(S, 0.036, 0.046)], foreArm: [K(S, 0.035, 0.044), K(S, 0.03, 0.037)],
+    thigh: [K(S, 0.064, 0.085), K(S, 0.048, 0.06)], shin: [K(S, 0.047, 0.06), K(S, 0.036, 0.044)],
+    shoulder: K(S, 0.056, 0.07), neck: K(S, 0.043, 0.052),
+  });
+  const J = { sh: x => [x * 0.165, 1.075, 0], el: x => [x * 0.19, 0.87, 0], wr: x => [x * 0.213, 0.705, 0],
+    hip: x => [x * 0.075, 0.72, 0], kn: x => [x * 0.08, 0.395, 0], an: x => [x * 0.08, 0.075, 0] };
+  const shinR = (S, y) => { const L = limb(S).shin; return lerp(L[0], L[1], clamp((0.395 - y) / 0.32, 0, 1)); };
+  const frontZ = (y, S, d) => { const r = torsoAt(y, S); return r[2] + r[3] + (d || 0); };
+  const backZ = (y, S, d) => { const r = torsoAt(y, S); return -r[2] + r[3] - (d || 0); };
+
+  function bodyPrims(S) {
+    const L = limb(S), out = [];
+    const rings = [];
+    for (let i = TORSO.length - 1; i >= 0; i--) rings.push(torsoAt(TORSO[i][0], S));
+    out.push(loft('Skin', torsoW, rings, 32));
+    out.push(capsule('Skin', 'Neck', [0, 1.06, -0.005], [0, 1.27, -0.005], L.neck, L.neck));
+    for (const [x, sd] of SIDES) {
+      out.push(ellipsoid('Skin', sd + 'Arm', [x * 0.148, 1.072, -0.003], [L.shoulder, L.shoulder * 0.9, L.shoulder]));
+      out.push(capsule('Skin', sd + 'Arm', J.sh(x), J.el(x), L.upArm[0], L.upArm[1]));
+      out.push(capsule('Skin', sd + 'ForeArm', J.el(x), J.wr(x), L.foreArm[0], L.foreArm[1]));
+      out.push(ellipsoid('Skin', sd + 'Hand', [x * 0.222, 0.648, 0.004], [K(S, 0.027, 0.031), 0.052, K(S, 0.04, 0.045)]));
+      out.push(ellipsoid('Skin', sd + 'Hand', [x * 0.207, 0.672, 0.036], [0.014, 0.026, 0.015], [0, 0, x * 0.4]));
+      out.push(capsule('Skin', sd + 'UpLeg', J.hip(x), J.kn(x), L.thigh[0], L.thigh[1]));
+      out.push(capsule('Skin', sd + 'Leg', J.kn(x), J.an(x), L.shin[0], L.shin[1]));
+      out.push(ellipsoid('Skin', sd + 'Foot', [x * 0.08, 0.04, 0.032], [K(S, 0.044, 0.05), 0.042, 0.088]));
+    }
+    return out;
+  }
+
+  /* ---------------- head ---------------- */
+  const HC = [0, 1.335, 0], HR = [0.148, 0.152, 0.142];
+  const HEAD_DEFORM = {
+    round: (u) => { const t = clamp((-u.y - 0.25) / 0.75, 0, 1); return new V3(u.x * HR[0] * (1 + 0.06 * Math.sin(Math.PI * t)), u.y * HR[1], u.z * HR[2]); },
+    long: (u) => { const t = clamp((-u.y - 0.25) / 0.75, 0, 1); return new V3(u.x * HR[0] * (1 - 0.13 * t), u.y * HR[1] * (1 + 0.2 * t * t), u.z * HR[2] * (1 - 0.04 * t) + 0.008 * t * Math.max(0, u.z)); },
+    square: (u) => { const t = clamp((-u.y - 0.25) / 0.75, 0, 1); return new V3(u.x * HR[0] * (1 + 0.11 * t), Math.max(u.y * HR[1] * (1 + 0.05 * t), -HR[1] * 0.93), u.z * HR[2] * (1 + 0.035 * t)); },
+  };
+  function surfaceFrame(deform, dir) {
+    const u = v(dir).normalize(), p = deform(u);
+    const n = new V3(p.x / (HR[0] ** 2), p.y / (HR[1] ** 2), p.z / (HR[2] ** 2)).normalize();
+    return { p: p.add(v(HC)), n };
+  }
+  function eulerFromNormal(n, rz) { return [-Math.atan2(n.y, Math.hypot(n.x, n.z)), Math.atan2(n.x, n.z), rz || 0]; }
+  function onSurface(mat, deform, dir, r, inset, rz) {
+    const f = surfaceFrame(deform, dir);
+    const c = f.p.addScaledVector(f.n, -inset);
+    return ellipsoid(mat, 'Head', [c.x, c.y, c.z], r, eulerFromNormal(f.n, rz), [16, 10]);
+  }
+  function headPrims(kind, ear) {
+    const D = HEAD_DEFORM[kind], C = v(HC), out = [];
+    out.push(custom('Skin', 'Head', tpl.sphere(48, 36), p => D(p).add(C)));
+    out.push(onSurface('Skin', D, [0, -0.2, 0.98], [0.019, 0.017, 0.018], 0.007));          // nose
+    out.push(onSurface('Mouth', D, [0, -0.5, 0.86], [0.019, 0.0055, 0.006], 0.0035));       // mouth
+    for (const [x] of SIDES) {
+      out.push(onSurface('Blush', D, [x * 0.6, -0.33, 0.74], [0.024, 0.013, 0.005], 0.003)); // cheeks
+      const e = ear;
+      out.push(ellipsoid('Skin', 'Head', [x * e.out, HC[1] + e.y, -0.018], e.r, [e.pitch, x * (Math.PI / 2 + e.yaw), 0], [16, 12]));
+    }
+    return out;
+  }
+  const EARS = {
+    pointed: { out: 0.168, y: 0.0, r: [0.015, 0.03, 0.068], pitch: -0.32, yaw: 0.42 },
+    long: { out: 0.185, y: 0.005, r: [0.015, 0.032, 0.095], pitch: -0.38, yaw: 0.45 },
+    small: { out: 0.15, y: -0.005, r: [0.013, 0.033, 0.028], pitch: 0, yaw: 0.2 },
+  };
+
+  /* ---------------- eyes / brows (anchored on the shared upper-face surface) ---------------- */
+  // Every head uses identical geometry above the cheek line, so eye/brow anchors fit all heads.
+  function faceEl(mat, x, y, dx, dy, off, r, rz) {
+    const z = HR[2] * Math.sqrt(Math.max(0, 1 - (x / HR[0]) ** 2 - (y / HR[1]) ** 2));
+    const n = new V3(x / HR[0] ** 2, y / HR[1] ** 2, z / HR[2] ** 2).normalize();
+    const rot = eulerFromNormal(n, rz);
+    const e = new THREE.Euler(rot[0], rot[1], rot[2], 'YXZ');
+    const c = new V3(x, y, z).add(new V3(dx, dy, off).applyEuler(e)).add(v(HC));
+    return ellipsoid(mat, 'Head', [c.x, c.y, c.z], r, rot, [18, 12]);
+  }
+  const EYE_X = 0.052, EYE_Y = -0.005;
+  const EYES = {
+    big: x => [faceEl('Eye_White', x * EYE_X, EYE_Y, 0, 0, -0.001, [0.024, 0.029, 0.008]),
+      faceEl('Iris', x * EYE_X, EYE_Y, 0, -0.002, 0.0015, [0.0175, 0.022, 0.008]),
+      faceEl('Highlight', x * EYE_X, EYE_Y, 0.006, 0.008, 0.0085, [0.0055, 0.0065, 0.003])],
+    almond: x => [faceEl('Eye_White', x * EYE_X, EYE_Y, 0, 0, -0.001, [0.028, 0.015, 0.008], x * 0.12),
+      faceEl('Iris', x * EYE_X, EYE_Y, 0, -0.001, 0.0015, [0.013, 0.0145, 0.008]),
+      faceEl('Lash', x * EYE_X, EYE_Y, 0, 0.013, 0.002, [0.031, 0.0042, 0.006], x * 0.12),
+      faceEl('Highlight', x * EYE_X, EYE_Y, 0.005, 0.005, 0.0085, [0.0042, 0.0045, 0.003])],
+    dot: x => [faceEl('Iris', x * EYE_X, EYE_Y, 0, -0.002, -0.0005, [0.012, 0.019, 0.008]),
+      faceEl('Highlight', x * EYE_X, EYE_Y, 0.004, 0.006, 0.0065, [0.004, 0.005, 0.003])],
+  };
+  const BROWS = {
+    thick: x => [faceEl('Hair', x * 0.055, 0.058, 0, 0, 0.0, [0.027, 0.0078, 0.007], x * -0.08)],
+    thin: x => [faceEl('Hair', x * 0.057, 0.064, 0, 0, 0.0, [0.029, 0.0045, 0.005], x * 0.2)],
+  };
+
+  /* ---------------- hair (a shell around the shared cranium; uncovered areas sink inside the head) ---------------- */
+  const HAIR_C = [0, HC[1] + 0.008, -0.006], HAIR_R = [0.162, 0.166, 0.158];
+  function hairShell(coverage, volume) {
+    const C = v(HAIR_C);
+    return custom('Hair', 'Head', tpl.sphere(56, 40), u => {
+      const c = coverage(u), s = lerp(0.84, 1, c) * volume(u);
+      return new V3(u.x * HAIR_R[0] * s, u.y * HAIR_R[1] * s, u.z * HAIR_R[2] * s).add(C);
+    });
+  }
+  function tuft(dir, len, rad) {
+    const d = v(dir).normalize(), C = v(HAIR_C).addScaledVector(d, 0.15);
+    const q = new THREE.Quaternion().setFromUnitVectors(new V3(0, 1, 0), d);
+    const e = new THREE.Euler().setFromQuaternion(q, 'YXZ');
+    return ellipsoid('Hair', 'Head', [C.x, C.y, C.z], [rad, len, rad * 0.8], [e.x, e.y, e.z], [14, 10]);
+  }
+  const HAIR = {
+    short: () => [
+      hairShell(u => {
+        const front = 0.37 + 0.05 * Math.cos(u.x * 22), line = lerp(-0.3, front, sstep(-0.15, 0.55, u.z));
+        return sstep(line - 0.05, line + 0.05, u.y);
+      }, u => 1 + 0.06 * Math.max(0, u.y) ** 2),
+      tuft([0, 1, 0.35], 0.07, 0.04), tuft([0.4, 0.9, 0.2], 0.06, 0.035), tuft([-0.4, 0.9, 0.2], 0.06, 0.035),
+      tuft([0.2, 0.8, -0.5], 0.065, 0.04), tuft([-0.2, 0.8, -0.5], 0.065, 0.04), tuft([0, 0.5, -0.85], 0.06, 0.04),
+    ],
+    ponytail: () => {
+      const Y = HC[1];
+      return [
+        hairShell(u => {
+          const front = 0.3 - 0.13 * u.x, line = lerp(-0.5, front, sstep(-0.15, 0.55, u.z));
+          return sstep(line - 0.05, line + 0.05, u.y);
+        }, u => 1 + 0.03 * Math.max(0, u.y)),
+        ellipsoid('Leather', 'Head', [0, Y + 0.05, -0.158], [0.034, 0.034, 0.026]),
+        capsule('Hair', 'Head', [0, Y + 0.045, -0.178], [0, Y - 0.11, -0.222], 0.05, 0.042),
+        capsule('Hair', 'Head', [0, Y - 0.11, -0.222], [0, Y - 0.26, -0.2], 0.042, 0.012),
+      ];
+    },
+    bob: () => [
+      hairShell(u => {
+        const w = sstep(0.1, 0.4, u.z) * (1 - sstep(0.66, 0.86, Math.abs(u.x)));
+        const line = lerp(-0.62, 0.3 + 0.03 * Math.cos(u.x * 30), w);
+        return sstep(line - 0.05, line + 0.05, u.y);
+      }, u => (1 + 0.04 * Math.max(0, u.y)) * (1 + 0.1 * sstep(0, -0.55, u.y))),
+      ellipsoid('Hair', 'Head', [0, HC[1] + 0.168, -0.05], [0.068, 0.062, 0.066]),
+    ],
+  };
+
+  /* ---------------- clothes (built from the same body formulas, so they fit both body types) ---------------- */
+  const cr = (y, S, d) => inflate(torsoAt(y, S), d);
+  function scaleRing(r, y, fx, fz) { return [y, r[1] * fx, r[2] * fz, r[3]]; }
+  function band(y0, y1, S, d, mat) {
+    const top = cr(y1, S, d), bot = cr(y0, S, d), mid = cr((y0 + y1) / 2, S, d + 0.003);
+    return loft(mat, torsoW, [cr(y1 + 0.004, S, d - 0.01), top, mid, bot, cr(y0 - 0.004, S, d - 0.01)]);
+  }
+  function sleeveUpper(S, x, sd, d, mat, toY) {
+    const L = limb(S), out = [];
+    out.push(ellipsoid(mat, sd + 'Arm', [x * 0.148, 1.075, -0.003], [L.shoulder + d, L.shoulder * 0.9 + d, L.shoulder + d]));
+    if (toY == null) out.push(capsule(mat, sd + 'Arm', J.sh(x), J.el(x), L.upArm[0] + d, L.upArm[1] + d));
+    else {
+      const t = (1.075 - toY) / (1.075 - 0.87), end = [lerp(J.sh(x)[0], J.el(x)[0], t), toY, 0];
+      out.push(tube(mat, sd + 'Arm', J.sh(x), end, L.upArm[0] + d, lerp(L.upArm[0], L.upArm[1], t) + d + 0.006));
+    }
+    return out;
+  }
+  function boots(S, x, sd, top) {
+    const L = limb(S);
+    return [
+      tube('Leather', sd + 'Leg', [x * 0.08, top, 0], [x * 0.08, 0.05, 0], shinR(S, top) + 0.022, shinR(S, 0.05) + 0.016),
+      tube('Leather', sd + 'Leg', [x * 0.08, top + 0.012, 0], [x * 0.08, top - 0.02, 0], shinR(S, top) + 0.03, shinR(S, top) + 0.026),
+      ellipsoid('Leather', sd + 'Foot', [x * 0.08, 0.043, 0.036], [K(S, 0.044, 0.05) + 0.012, 0.05, 0.1]),
+    ];
+  }
+  function tunicPrims(S) {
+    const out = [], d = 0.014, hip = cr(0.7, S, d);
+    out.push(loft('Cloth_Main', torsoW, [
+      [1.145, K(S, 0.06, 0.068), K(S, 0.054, 0.062), -0.005], cr(1.12, S, d), cr(1.08, S, d), cr(1.03, S, d), cr(0.98, S, d),
+      cr(0.92, S, d), cr(0.86, S, d), cr(0.8, S, d), cr(0.74, S, d), cr(0.69, S, d),
+      scaleRing(hip, 0.63, 1.08, 1.15), scaleRing(hip, 0.56, 1.22, 1.35), scaleRing(hip, 0.49, 1.32, 1.5), scaleRing(hip, 0.475, 1.33, 1.51),
+    ], 36));
+    out.push(band(0.775, 0.825, S, 0.024, 'Leather'));
+    out.push(ellipsoid('Accent', 'Hips', [0, 0.8, frontZ(0.8, S, 0.03)], [0.022, 0.018, 0.008]));
+    for (const [x, sd] of SIDES) {
+      const L = limb(S);
+      out.push(...sleeveUpper(S, x, sd, 0.013, 'Cloth_Main'));
+      out.push(tube('Cloth_Main', sd + 'ForeArm', J.el(x), [x * 0.211, 0.718, 0], L.foreArm[0] + 0.014, L.foreArm[1] + 0.02));
+      out.push(capsule('Cloth_Sub', sd + 'UpLeg', J.hip(x), J.kn(x), L.thigh[0] + 0.012, L.thigh[1] + 0.012));
+      out.push(tube('Cloth_Sub', sd + 'Leg', [x * 0.08, 0.41, 0], [x * 0.08, 0.24, 0], shinR(S, 0.41) + 0.012, shinR(S, 0.24) + 0.012));
+      out.push(...boots(S, x, sd, 0.29));
+    }
+    return out;
+  }
+  function dressRings(S) {
+    const d = 0.012, hip = cr(0.7, S, d);
+    return [
+      [1.13, K(S, 0.075, 0.085), K(S, 0.06, 0.068), -0.004], cr(1.1, S, d), cr(1.06, S, d), cr(1.0, S, d), cr(0.94, S, d),
+      cr(0.88, S, d), cr(0.82, S, d), cr(0.76, S, d), cr(0.71, S, d),
+      scaleRing(hip, 0.66, 1.1, 1.14), scaleRing(hip, 0.55, 1.3, 1.42), scaleRing(hip, 0.42, 1.5, 1.68),
+      scaleRing(hip, 0.28, 1.64, 1.86), scaleRing(hip, 0.16, 1.74, 1.98), scaleRing(hip, 0.15, 1.75, 1.99),
+    ];
+  }
+  function ringAt(rings, y) {
+    for (let i = 0; i < rings.length - 1; i++) {
+      const a = rings[i], b = rings[i + 1];
+      if (y <= a[0] && y >= b[0]) { const t = (a[0] - y) / (a[0] - b[0]); return a.map((q, k) => lerp(q, b[k], t)); }
+    }
+    return rings[rings.length - 1];
+  }
+  function dressPrims(S) {
+    const out = [], rings = dressRings(S);
+    out.push(loft('Cloth_Main', torsoW, rings, 40));
+    out.push(band(0.8, 0.85, S, 0.022, 'Cloth_Sub'));
+    // apron: a flat panel following the skirt's slope
+    const top = ringAt(rings, 0.76), bot = ringAt(rings, 0.44);
+    const slope = ((bot[2] + bot[3]) - (top[2] + top[3])) / (0.76 - 0.44);
+    const mid = ringAt(rings, 0.6);
+    out.push(ellipsoid('Cloth_Sub', 'Hips', [0, 0.6, mid[2] + mid[3] + 0.01], [0.095, 0.16, 0.008], [-Math.atan(slope), 0, 0]));
+    for (const [x, sd] of SIDES) {
+      const L = limb(S);
+      out.push(ellipsoid('Cloth_Main', sd + 'Arm', [x * 0.165, 1.055, 0], [K(S, 0.07, 0.083), 0.07, K(S, 0.07, 0.082)]));
+      out.push(ellipsoid('Leather', sd + 'Foot', [x * 0.08, 0.042, 0.034], [K(S, 0.044, 0.05) + 0.008, 0.046, 0.096]));
+    }
+    return out;
+  }
+  function overallPrims(S) {
+    const out = [], ds = 0.012, dm = 0.026, hip = cr(0.7, S, dm);
+    out.push(loft('Cloth_Sub', torsoW, [
+      [1.14, K(S, 0.06, 0.068), K(S, 0.054, 0.062), -0.005], cr(1.12, S, ds), cr(1.08, S, ds), cr(1.03, S, ds), cr(0.98, S, ds),
+      cr(0.92, S, ds), cr(0.86, S, ds), cr(0.8, S, ds), cr(0.74, S, ds),
+    ], 32));
+    out.push(loft('Cloth_Main', torsoW, [
+      cr(0.985, S, dm - 0.012), cr(0.98, S, dm), cr(0.92, S, dm), cr(0.86, S, dm), cr(0.8, S, dm), cr(0.74, S, dm), cr(0.69, S, dm),
+      scaleRing(hip, 0.645, 0.9, 0.92), scaleRing(hip, 0.62, 0.55, 0.6), scaleRing(hip, 0.612, 0.2, 0.2),
+    ], 32));
+    const zf = y => frontZ(y, S, dm), zb = y => backZ(y, S, dm);
+    out.push(ellipsoid('Cloth_Main', 'Chest', [0, 1.005, zf(1.0) - 0.002], [0.078, 0.062, 0.008], [-0.1, 0, 0]));
+    for (const [x, sd] of SIDES) {
+      const L = limb(S);
+      out.push(...sleeveUpper(S, x, sd, 0.013, 'Cloth_Sub', 0.95));
+      out.push(capsule('Cloth_Main', 'Chest', [x * 0.06, 1.05, zf(1.05) - 0.002], [x * 0.088, 1.125, 0], 0.011, 0.011));
+      out.push(capsule('Cloth_Main', 'Chest', [x * 0.088, 1.125, 0], [x * 0.07, 0.99, zb(0.99) + 0.002], 0.011, 0.011));
+      out.push(ellipsoid('Accent', 'Chest', [x * 0.06, 1.045, zf(1.045) + 0.006], [0.011, 0.011, 0.006]));
+      out.push(capsule('Cloth_Main', sd + 'UpLeg', J.hip(x), J.kn(x), L.thigh[0] + dm, L.thigh[1] + dm));
+      out.push(tube('Cloth_Main', sd + 'Leg', [x * 0.08, 0.42, 0], [x * 0.08, 0.17, 0], shinR(S, 0.42) + 0.024, shinR(S, 0.17) + 0.026));
+      out.push(tube('Cloth_Main', sd + 'Leg', [x * 0.08, 0.2, 0], [x * 0.08, 0.16, 0], shinR(S, 0.2) + 0.034, shinR(S, 0.16) + 0.034));
+      out.push(...boots(S, x, sd, 0.17));
+    }
+    return out;
+  }
+
+  /* ---------------- accessories ---------------- */
+  function bandanaPrims() {
+    const Y = HC[1];
+    return [
+      torus('Accent_Cloth', 'Head', [0, Y + 0.072, -0.008], 0.17, 0.166, 0.02, [-0.22, 0, 0]),
+      ellipsoid('Accent_Cloth', 'Head', [0, Y + 0.045, -0.178], [0.03, 0.024, 0.022]),
+      ellipsoid('Accent_Cloth', 'Head', [0.03, Y - 0.01, -0.19], [0.018, 0.05, 0.008], [0.35, 0, -0.35]),
+      ellipsoid('Accent_Cloth', 'Head', [-0.025, Y - 0.005, -0.188], [0.018, 0.045, 0.008], [0.35, 0, 0.3]),
+    ];
+  }
+  function scarfPrims(S) {
+    const zf = frontZ(1.0, S, 0.03);
+    return [
+      torus('Accent_Cloth', 'Neck', [0, 1.13, -0.004], K(S, 0.078, 0.09), K(S, 0.07, 0.082), 0.026, [0.12, 0, 0]),
+      capsule('Accent_Cloth', 'Chest', [0.04, 1.11, K(S, 0.07, 0.085)], [0.065, 0.95, zf + 0.006], 0.026, 0.03),
+    ];
+  }
+
+  /* ---------------- part catalogue ---------------- */
+  const PARTS = [
+    { file: 'body/body_01.glb', meta: { category: 'body', id: 'body_01', name: '標準', fit: {} }, prims: () => bodyPrims({ s: 0 }) },
+    { file: 'body/body_02.glb', meta: { category: 'body', id: 'body_02', name: 'がっしり', fit: { Stout: 1 } }, prims: () => bodyPrims({ s: 1 }) },
+    { file: 'heads/head_01.glb', meta: { category: 'head', id: 'head_01', name: 'まる顔' }, prims: () => headPrims('round', EARS.pointed) },
+    { file: 'heads/head_02.glb', meta: { category: 'head', id: 'head_02', name: '面長' }, prims: () => headPrims('long', EARS.long) },
+    { file: 'heads/head_03.glb', meta: { category: 'head', id: 'head_03', name: '角あご' }, prims: () => headPrims('square', EARS.small) },
+    { file: 'eyes/eyes_01.glb', meta: { category: 'eyes', id: 'eyes_01', name: 'ぱっちり' }, prims: () => [...EYES.big(1), ...EYES.big(-1)] },
+    { file: 'eyes/eyes_02.glb', meta: { category: 'eyes', id: 'eyes_02', name: 'きりっと' }, prims: () => [...EYES.almond(1), ...EYES.almond(-1)] },
+    { file: 'eyes/eyes_03.glb', meta: { category: 'eyes', id: 'eyes_03', name: 'つぶら' }, prims: () => [...EYES.dot(1), ...EYES.dot(-1)] },
+    { file: 'brows/brows_01.glb', meta: { category: 'brows', id: 'brows_01', name: '太眉' }, prims: () => [...BROWS.thick(1), ...BROWS.thick(-1)] },
+    { file: 'brows/brows_02.glb', meta: { category: 'brows', id: 'brows_02', name: '細眉' }, prims: () => [...BROWS.thin(1), ...BROWS.thin(-1)] },
+    { file: 'hair/hair_01.glb', meta: { category: 'hair', id: 'hair_01', name: 'ショート' }, prims: HAIR.short },
+    { file: 'hair/hair_02.glb', meta: { category: 'hair', id: 'hair_02', name: 'ポニーテール' }, prims: HAIR.ponytail },
+    { file: 'hair/hair_03.glb', meta: { category: 'hair', id: 'hair_03', name: 'ボブ＋おだんご' }, prims: HAIR.bob },
+    { file: 'clothes/clothes_01.glb', meta: { category: 'clothes', id: 'clothes_01', name: '旅人のチュニック' }, prims: tunicPrims, shaped: true },
+    { file: 'clothes/clothes_02.glb', meta: { category: 'clothes', id: 'clothes_02', name: '村娘のワンピース' }, prims: dressPrims, shaped: true },
+    { file: 'clothes/clothes_03.glb', meta: { category: 'clothes', id: 'clothes_03', name: '農夫のオーバーオール' }, prims: overallPrims, shaped: true },
+    { file: 'accessories/acc_01.glb', meta: { category: 'accessory', id: 'acc_01', name: 'バンダナ', excludes: { hair: ['hair_03'] } }, prims: bandanaPrims },
+    { file: 'accessories/acc_02.glb', meta: { category: 'accessory', id: 'acc_02', name: 'マフラー' }, prims: scarfPrims, shaped: true },
+  ];
+
+  /* ---------------- geometry assembly ---------------- */
+  function primPositions(prim) {
+    const src = prim.tpl.attributes.position, out = new Float32Array(src.count * 3), p = new V3();
+    for (let i = 0; i < src.count; i++) {
+      p.fromBufferAttribute(src, i);
+      const q = prim.map(p.clone());
+      out[i * 3] = q.x; out[i * 3 + 1] = q.y; out[i * 3 + 2] = q.z;
+    }
+    return out;
+  }
+  function buildGeometry(prims0, prims1) {
+    const boneIdx = {}; RIG.bones.forEach((b, i) => boneIdx[b.name] = i);
+    const matOrder = [];
+    prims0.forEach(p => { if (!matOrder.includes(p.mat)) matOrder.push(p.mat); });
+    const order = []; matOrder.forEach(m => prims0.forEach((p, i) => { if (p.mat === m) order.push(i); }));
+    const P = [], N = [], SI = [], SW = [], M = [], IDX = [], groups = [];
+    let vbase = 0, hasMorph = false;
+    for (const m of matOrder) {
+      const gStart = IDX.length;
+      for (const i of order) {
+        const pr = prims0[i]; if (pr.mat !== m) continue;
+        const pos0 = primPositions(pr), pos1 = prims1 ? primPositions(prims1[i]) : pos0;
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(pos0, 3)); g.setIndex(pr.tpl.index.clone());
+        g.computeVertexNormals();
+        const nrm = g.attributes.normal.array, idx = pr.tpl.index.array, n = pos0.length / 3;
+        for (let k = 0; k < n; k++) {
+          const x = pos0[k * 3], y = pos0[k * 3 + 1], z = pos0[k * 3 + 2];
+          P.push(x, y, z); N.push(nrm[k * 3], nrm[k * 3 + 1], nrm[k * 3 + 2]);
+          const d0 = pos1[k * 3] - x, d1 = pos1[k * 3 + 1] - y, d2 = pos1[k * 3 + 2] - z;
+          if (Math.abs(d0) + Math.abs(d1) + Math.abs(d2) > 1e-6) hasMorph = true;
+          M.push(d0, d1, d2);
+          let w = typeof pr.bone === 'function' ? pr.bone(new V3(x, y, z)) : [[pr.bone, 1]];
+          w = w.filter(e => e[1] > 1e-4).slice(0, 4);
+          const sum = w.reduce((a, e) => a + e[1], 0);
+          for (let j = 0; j < 4; j++) {
+            if (w[j]) { if (!(w[j][0] in boneIdx)) throw new Error('unknown bone ' + w[j][0]); SI.push(boneIdx[w[j][0]]); SW.push(w[j][1] / sum); }
+            else { SI.push(0); SW.push(0); }
+          }
+        }
+        for (let k = 0; k < idx.length; k++) IDX.push(idx[k] + vbase);
+        vbase += n;
+      }
+      groups.push([gStart, IDX.length - gStart, groups.length]);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(SI, 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(SW, 4));
+    geo.setIndex(IDX);
+    groups.forEach(g => geo.addGroup(g[0], g[1], g[2]));
+    if (hasMorph) {
+      const a = new THREE.Float32BufferAttribute(M, 3); a.name = 'Stout';
+      geo.morphAttributes.position = [a]; geo.morphTargetsRelative = true;
+    }
+    return { geo, matOrder, hasMorph };
+  }
+  function makeSkeleton() {
+    const bones = {}, list = [];
+    for (const b of RIG.bones) {
+      const bone = new THREE.Bone(); bone.name = b.name;
+      const p = v(b.position);
+      if (b.parent) { bone.position.copy(p.sub(v(RIG.bones.find(x => x.name === b.parent).position))); bones[b.parent].add(bone); }
+      else bone.position.copy(p);
+      bones[b.name] = bone; list.push(bone);
+    }
+    return { root: list[0], list };
+  }
+  const MESH_NAMES = { body: 'Body_Mesh', head: 'Head_Mesh', eyes: 'Eye_Mesh', brows: 'Brow_Mesh', hair: 'Hair_Mesh', clothes: 'Clothing_Mesh', accessory: 'Accessory_Mesh' };
+  function buildPartObject(def) {
+    const prims0 = def.prims({ s: 0 }), prims1 = def.shaped ? def.prims({ s: 1 }) : null;
+    const { geo, matOrder, hasMorph } = buildGeometry(prims0, prims1);
+    const sk = makeSkeleton();
+    const root = new THREE.Group(); root.name = 'Part';
+    root.add(sk.root); root.updateMatrixWorld(true);
+    const mesh = new THREE.SkinnedMesh(geo, matOrder.map(makeMaterial));
+    mesh.name = MESH_NAMES[def.meta.category] || 'Part_Mesh';
+    if (hasMorph) { mesh.updateMorphTargets(); mesh.morphTargetDictionary = { Stout: 0 }; }
+    root.add(mesh);
+    mesh.bind(new THREE.Skeleton(sk.list), new THREE.Matrix4());
+    root.userData.npcPart = Object.assign({}, def.meta, hasMorph ? { morphs: ['Stout'] } : {});
+    return root;
+  }
+  function exportGLB(obj) {
+    return new Promise((res, rej) => {
+      try { new THREE.GLTFExporter().parse(obj, r => res(r), { binary: true }); } catch (e) { rej(e); }
+    });
+  }
+  window.NPCParts = { RIG, PARTS, MATS, buildPartObject, exportGLB };
+})();
