@@ -32,7 +32,7 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x1a1d22);
+scene.background = new THREE.Color(0x090e1a);
 
 const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
 camera.position.set(0, 1.3, 3.2);
@@ -91,6 +91,14 @@ camera.layers.enable(3);
 const viewCellEls = {};
 for (const el of document.querySelectorAll(".viewCell")) viewCellEls[el.dataset.view] = el;
 
+// ---------- 表示レイアウト: 4画面(TOP/FRONT/LEFT/FREE) または 1画面(FREE CAMERAのみ) ----------
+// 選択は端末に保存し、次回起動時も引き継ぐ。1画面のときはFREE CAMERAを全面に描画し、
+// 他の3ビューは描画しない。操作の判定(viewAt)も常にFREEになるので、ボーン選択・
+// ギズモ操作・オービットは4画面のFREEセルと同じ仕組みでそのまま動く
+const LAYOUT_STORE_KEY = "humanoid-gltf-exporter.layout";
+let singleView = false;
+try { singleView = localStorage.getItem(LAYOUT_STORE_KEY) === "single"; } catch (e) { /* 保存できない環境では4画面のまま */ }
+
 // 各ビューのCSSピクセル矩形(canvas基準、左上原点)。resize時に再計算する
 const viewLayout = {};
 function layoutViews() {
@@ -100,7 +108,7 @@ function layoutViews() {
   viewLayout.top = { x: 0, y: 0, w: halfW, h: halfH };
   viewLayout.front = { x: halfW, y: 0, w: w - halfW, h: halfH };
   viewLayout.left = { x: 0, y: halfH, w: halfW, h: h - halfH };
-  viewLayout.free = { x: halfW, y: halfH, w: w - halfW, h: h - halfH };
+  viewLayout.free = singleView ? { x: 0, y: 0, w, h } : { x: halfW, y: halfH, w: w - halfW, h: h - halfH };
 
   // 観賞モードでは、縦長のセル(スマホ縦持ち)でも横幅いっぱいのモデルが切れないよう、
   // 表示範囲を横幅基準まで広げる(通常モードは従来どおり縦基準)
@@ -183,6 +191,7 @@ function fitViewToCurrentModel() {
 function viewAt(clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
   const x = clientX - rect.left, y = clientY - rect.top;
+  if (singleView) return "free";
   const halfW = rect.width / 2, halfH = rect.height / 2;
   if (y < halfH) return x < halfW ? "top" : "front";
   return x < halfW ? "left" : "free";
@@ -204,7 +213,7 @@ const rimLight = new THREE.DirectionalLight(0x88aaff, 0.3);
 rimLight.position.set(-3, 2, -2);
 scene.add(rimLight);
 
-const grid = new THREE.GridHelper(10, 20, 0x3a4150, 0x2a2f3a);
+const grid = new THREE.GridHelper(10, 20, 0x3a5388, 0x1c2a48);
 scene.add(grid);
 
 // ---------- 簡易ヒューマノイド・スケルトン ----------
@@ -1421,22 +1430,29 @@ function drawTimelineRuler() {
   timelineCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   timelineCtx.clearRect(0, 0, cssW, cssH);
 
-  // 目盛(1フレームごとの小目盛、MAJOR_TICK_STEPごとの大目盛+フレーム番号)
-  timelineCtx.font = "9px system-ui, sans-serif";
+  // 目盛(1フレームごとの小目盛、MAJOR_TICK_STEPごとの大目盛+フレーム番号)。
+  // 大目盛は明るく長く、小目盛は暗く短くして、番号が読みやすい金属調の定規にする
+  const baseY = cssH * 0.9;
+  timelineCtx.font = "600 11px -apple-system, 'SF Pro Text', system-ui, sans-serif";
   timelineCtx.textAlign = "center";
-  timelineCtx.lineWidth = 1;
+  timelineCtx.textBaseline = "alphabetic";
+  const rail = timelineCtx.createLinearGradient(0, baseY, 0, baseY + 1);
+  rail.addColorStop(0, "rgba(130,165,255,0.35)"); rail.addColorStop(1, "rgba(130,165,255,0.1)");
+  timelineCtx.fillStyle = rail;
+  timelineCtx.fillRect(TIMELINE_MARGIN_X, baseY, cssW - TIMELINE_MARGIN_X * 2, 1);
   for (let f = 0; f <= TOTAL_FRAMES; f++) {
-    const x = timelineFrameToX(f, cssW);
+    const x = Math.round(timelineFrameToX(f, cssW)) + 0.5;
     const isMajor = f % MAJOR_TICK_STEP === 0;
-    timelineCtx.strokeStyle = isMajor ? "rgba(255,255,255,0.55)" : "rgba(255,255,255,0.28)";
-    const tickTop = isMajor ? cssH * 0.38 : cssH * 0.58;
+    timelineCtx.lineWidth = isMajor ? 1.6 : 1;
+    timelineCtx.strokeStyle = isMajor ? "rgba(236,242,255,0.92)" : "rgba(160,180,225,0.34)";
+    const tickTop = isMajor ? cssH * 0.4 : cssH * 0.6;
     timelineCtx.beginPath();
     timelineCtx.moveTo(x, tickTop);
-    timelineCtx.lineTo(x, cssH * 0.85);
+    timelineCtx.lineTo(x, baseY);
     timelineCtx.stroke();
     if (isMajor) {
-      timelineCtx.fillStyle = "rgba(255,255,255,0.75)";
-      timelineCtx.fillText(String(f), x, cssH * 0.3);
+      timelineCtx.fillStyle = "rgba(214,224,246,0.9)";
+      timelineCtx.fillText(String(f), x, cssH * 0.33);
     }
   }
 
@@ -1450,6 +1466,8 @@ function drawTimelineRuler() {
     const isSelected = selectedKeyframeTime !== null && Math.abs(kf.time - selectedKeyframeTime) < 1e-6;
     const x = timelineFrameToX(frameOf(kf.time), cssW);
     timelineCtx.fillStyle = isSelected ? "#ff8a3d" : "#ffd24c";
+    timelineCtx.shadowColor = isSelected ? "rgba(255,138,61,0.9)" : "rgba(255,207,74,0.8)";
+    timelineCtx.shadowBlur = 8;
     const halfWidth = isSelected ? 6 : 4;
     const bottomY = isSelected ? cssH * 1.0 : cssH * 0.98;
     timelineCtx.beginPath();
@@ -1458,6 +1476,7 @@ function drawTimelineRuler() {
     timelineCtx.lineTo(x + halfWidth, bottomY);
     timelineCtx.closePath();
     timelineCtx.fill();
+    timelineCtx.shadowBlur = 0;
   }
   if (keyframeDragState) {
     const x = timelineFrameToX(frameOf(keyframeDragState.liveTime), cssW);
@@ -1472,12 +1491,16 @@ function drawTimelineRuler() {
 
   // 現在フレームを示す縦線
   const curX = timelineFrameToX(frameOf(currentTime), cssW);
-  timelineCtx.strokeStyle = "#ff5c5c";
-  timelineCtx.lineWidth = 2;
+  timelineCtx.save();
+  timelineCtx.shadowColor = "rgba(255,70,70,0.85)";
+  timelineCtx.shadowBlur = 10;
+  timelineCtx.strokeStyle = "#ff4d5a";
+  timelineCtx.lineWidth = 2.5;
   timelineCtx.beginPath();
   timelineCtx.moveTo(curX, 1);
   timelineCtx.lineTo(curX, cssH - 1);
   timelineCtx.stroke();
+  timelineCtx.restore();
 }
 
 // ---------- タイムラインの高さをドラッグで伸縮 ----------
@@ -2283,6 +2306,26 @@ if (initialModelName && /^[\w-]+$/.test(initialModelName)) {
 
 // ---------- レンダーループ(4分割ビューを同じシーンに対して順に描画) ----------
 const VIEW_ORDER = ["top", "front", "left", "free"];
+const viewGridEl = document.getElementById("viewGrid");
+const layoutBtn = document.getElementById("layoutBtn");
+const layoutIconUse = layoutBtn.querySelector("use");
+function applyLayoutMode() {
+  viewGridEl.classList.toggle("single", singleView);
+  layoutBtn.classList.toggle("active", singleView);
+  // ボタンには「押すと切り替わる先」のアイコンを出す(1画面中は4画面アイコン、4画面中は1画面アイコン)
+  layoutIconUse.setAttribute("href", singleView ? "#i-quad" : "#i-single");
+  layoutBtn.title = singleView ? "4画面表示に戻す" : "1画面表示(FREE CAMERA)";
+  layoutBtn.setAttribute("aria-label", layoutBtn.title);
+  if (singleView) setActiveView("free");
+  resize(); // FREEのサイズ(アスペクト比)が変わるため、レンダラー・カメラを更新する
+}
+function setLayoutMode(single) {
+  singleView = !!single;
+  try { localStorage.setItem(LAYOUT_STORE_KEY, singleView ? "single" : "quad"); } catch (e) { /* 保存できなくても動作には影響しない */ }
+  applyLayoutMode();
+}
+layoutBtn.addEventListener("click", () => setLayoutMode(!singleView));
+if (singleView) applyLayoutMode();
 const clock = new THREE.Clock();
 function render() {
   const dt = clock.getDelta();
@@ -2301,7 +2344,7 @@ function render() {
 
   const canvasH = canvas.clientHeight || window.innerHeight;
   renderer.setScissorTest(true);
-  for (const key of VIEW_ORDER) {
+  for (const key of (singleView ? ["free"] : VIEW_ORDER)) {
     const rect = viewLayout[key];
     const glY = canvasH - (rect.y + rect.h); // Three.jsのビューポートは左下原点のため、Y座標を反転する
     renderer.setViewport(rect.x, glY, rect.w, rect.h);
@@ -2390,6 +2433,8 @@ window.__fk = {
   timeOfFrame,
   getActiveView: () => activeView,
   getViewportRect: (key) => ({ ...viewLayout[key] }),
+  isSingleView: () => singleView,
+  setSingleView: (on) => setLayoutMode(on),
   getCamera: (key) => camerasByKey[key],
   simulateTapAt: (clientX, clientY) => {
     setActiveView(viewAt(clientX, clientY));
