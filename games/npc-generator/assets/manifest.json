@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-01",
+  "generated": "2026-12-03",
   "title": "NPC GENERATOR",
   "rig": "rig.json",
   "tabs": [
@@ -159,6 +159,21 @@
         "id": "head_03",
         "name": "角あご",
         "file": "heads/head_03.glb"
+      },
+      {
+        "id": "head_04",
+        "name": "ハート顔",
+        "file": "heads/head_04.glb"
+      },
+      {
+        "id": "head_05",
+        "name": "ほおぶくれ",
+        "file": "heads/head_05.glb"
+      },
+      {
+        "id": "head_06",
+        "name": "シャープ顔",
+        "file": "heads/head_06.glb"
       }
     ],
     "eyes": [
@@ -176,6 +191,21 @@
         "id": "eyes_03",
         "name": "つぶら",
         "file": "eyes/eyes_03.glb"
+      },
+      {
+        "id": "eyes_04",
+        "name": "たれ目",
+        "file": "eyes/eyes_04.glb"
+      },
+      {
+        "id": "eyes_05",
+        "name": "ジト目",
+        "file": "eyes/eyes_05.glb"
+      },
+      {
+        "id": "eyes_06",
+        "name": "きらきら",
+        "file": "eyes/eyes_06.glb"
       }
     ],
     "brows": [
@@ -188,6 +218,21 @@
         "id": "brows_02",
         "name": "細眉",
         "file": "brows/brows_02.glb"
+      },
+      {
+        "id": "brows_03",
+        "name": "たれ眉",
+        "file": "brows/brows_03.glb"
+      },
+      {
+        "id": "brows_04",
+        "name": "きりっと眉",
+        "file": "brows/brows_04.glb"
+      },
+      {
+        "id": "brows_05",
+        "name": "ちょん眉",
+        "file": "brows/brows_05.glb"
       }
     ],
     "hair": [
@@ -255,6 +300,42 @@
         "id": "clothes_04",
         "name": "旅の若者のシャツ",
         "file": "clothes/clothes_04.glb",
+        "morphs": [
+          "Stout",
+          "Male"
+        ]
+      },
+      {
+        "id": "clothes_05",
+        "name": "賢者のローブ",
+        "file": "clothes/clothes_05.glb",
+        "morphs": [
+          "Stout",
+          "Male"
+        ]
+      },
+      {
+        "id": "clothes_06",
+        "name": "ベストとシャツ",
+        "file": "clothes/clothes_06.glb",
+        "morphs": [
+          "Stout",
+          "Male"
+        ]
+      },
+      {
+        "id": "clothes_07",
+        "name": "旅人のケープ",
+        "file": "clothes/clothes_07.glb",
+        "morphs": [
+          "Stout",
+          "Male"
+        ]
+      },
+      {
+        "id": "clothes_08",
+        "name": "夏のタンクトップ",
+        "file": "clothes/clothes_08.glb",
         "morphs": [
           "Stout",
           "Male"
