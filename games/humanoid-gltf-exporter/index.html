@@ -391,8 +391,8 @@
       align-items: stretch;
       justify-content: center;
       gap: 7px;
-      padding-top: 8px;
-      margin-bottom: 8px;
+      padding-top: 0;
+      margin-bottom: 9px;
     }
     #timelineButtons .cw { flex: 1 1 0; min-width: 0; }
     #timelineButtons .cut { flex: 1 1 auto; width: 100%; min-height: 40px; padding: 0; }
@@ -400,6 +400,7 @@
       display: block;
       width: 100%;
       height: 56px; /* 初期値。以後はタイムラインの伸縮ドラッグに応じてJSが上書きする */
+      margin-bottom: 8px;
       touch-action: none;
     }
 
@@ -505,6 +506,18 @@
     <div id="timelineResizeHandle"><span class="resizeGripBar"></span></div>
 
     <div id="timelineDock">
+      <!-- タイムラインバー(目盛り)は最上段に置き、3Dビューのすぐ下でキーフレーム♦の
+           確認・タップ・ドラッグ移動ができる。その下にボタン群、最下段にFrame/ボーン選択/POSE・MOVEの行を置く -->
+      <canvas id="timelineCanvas"></canvas>
+      <div id="timelineButtons">
+        <span class="cw v-red"><button id="keyframeBtn" class="cut" title="現在のポーズをキーフレームとして追加" aria-label="キーフレーム追加"><svg class="ic"><use href="#i-key" /></svg></button></span>
+        <span class="cw"><button id="posePlayBtn" class="cut" title="再生" aria-label="再生"><svg class="ic"><use href="#i-play" /></svg></button></span>
+        <span class="cw"><button id="posePauseBtn" class="cut" title="一時停止" aria-label="一時停止"><svg class="ic"><use href="#i-pause" /></svg></button></span>
+        <span class="cw v-blue"><button id="copyPoseBtn" class="cut" title="現在のポーズをコピー" aria-label="コピー"><svg class="ic"><use href="#i-copy" /></svg></button></span>
+        <span class="cw v-blue"><button id="pastePoseBtn" class="cut" title="コピーしたポーズを貼り付け" aria-label="貼り付け" disabled><svg class="ic"><use href="#i-pin" /></svg></button></span>
+        <span class="cw v-red"><button id="deleteKeyframeBtn" class="cut" title="選択したキーフレームを削除" aria-label="削除" disabled><svg class="ic"><use href="#i-trash" /></svg></button></span>
+        <span class="cw"><button id="undoBtn" class="cut" title="元に戻す(Undo)" aria-label="元に戻す" disabled><svg class="ic"><use href="#i-undo" /></svg></button></span>
+      </div>
       <div id="timelineReadout">
         <span id="frameReadout">Frame: 0 / 60</span>
         <div id="poseBar">
@@ -524,19 +537,6 @@
         </div>
         <span id="timeReadout">Time: 0.000s</span>
       </div>
-      <div id="timelineButtons">
-        <span class="cw v-red"><button id="keyframeBtn" class="cut" title="現在のポーズをキーフレームとして追加" aria-label="キーフレーム追加"><svg class="ic"><use href="#i-key" /></svg></button></span>
-        <span class="cw"><button id="posePlayBtn" class="cut" title="再生" aria-label="再生"><svg class="ic"><use href="#i-play" /></svg></button></span>
-        <span class="cw"><button id="posePauseBtn" class="cut" title="一時停止" aria-label="一時停止"><svg class="ic"><use href="#i-pause" /></svg></button></span>
-        <span class="cw v-blue"><button id="copyPoseBtn" class="cut" title="現在のポーズをコピー" aria-label="コピー"><svg class="ic"><use href="#i-copy" /></svg></button></span>
-        <span class="cw v-blue"><button id="pastePoseBtn" class="cut" title="コピーしたポーズを貼り付け" aria-label="貼り付け" disabled><svg class="ic"><use href="#i-pin" /></svg></button></span>
-        <span class="cw v-red"><button id="deleteKeyframeBtn" class="cut" title="選択したキーフレームを削除" aria-label="削除" disabled><svg class="ic"><use href="#i-trash" /></svg></button></span>
-        <span class="cw"><button id="undoBtn" class="cut" title="元に戻す(Undo)" aria-label="元に戻す" disabled><svg class="ic"><use href="#i-undo" /></svg></button></span>
-      </div>
-      <!-- タイムラインバーは常にボタン群の下(=3Dビューから最も遠い、最下段)に
-           独立して配置し、キーフレーム♦の確認・タップ・ドラッグ移動を
-           最優先でき、ボタン領域と重ならないようにしている -->
-      <canvas id="timelineCanvas"></canvas>
     </div>
   </div>
 
