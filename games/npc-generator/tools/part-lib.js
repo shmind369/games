@@ -228,13 +228,9 @@
     }
     return out;
   }
-  const EARS = {
-    pointed: { out: 0.168, y: 0.0, r: [0.015, 0.03, 0.068], pitch: -0.32, yaw: 0.42 },
-    long: { out: 0.185, y: 0.005, r: [0.015, 0.032, 0.095], pitch: -0.38, yaw: 0.45 },
-    small: { out: 0.15, y: -0.005, r: [0.013, 0.033, 0.028], pitch: 0, yaw: 0.2 },
-    round: { out: 0.152, y: -0.002, r: [0.014, 0.036, 0.034], pitch: 0, yaw: 0.12 },
-    big: { out: 0.158, y: 0.004, r: [0.016, 0.046, 0.042], pitch: -0.05, yaw: 0.3 },
-  };
+  // One standard ear for every head (size, shape and position are identical), so heads only differ by their face shape.
+  const STD_EAR = { out: 0.164, y: 0.0, r: [0.015, 0.03, 0.068], pitch: -0.32, yaw: 0.42 };
+  const EARS = { pointed: STD_EAR, long: STD_EAR, small: STD_EAR, round: STD_EAR, big: STD_EAR };
 
   /* ---------------- eyes / brows (anchored on the shared upper-face surface) ---------------- */
   // Every head uses identical geometry above the cheek line, so eye/brow anchors fit all heads.
@@ -269,11 +265,11 @@
       eyeEl('Skin', x * EYE_X, EYE_Y, 0, 0.0075, 0.003, [0.029, 0.0105, 0.008]),
       eyeEl('Lash', x * EYE_X, EYE_Y, 0, 0.0025, 0.0045, [0.029, 0.0028, 0.006])],
     // large shiny eyes with two catch-lights
-    sparkle: x => [eyeEl('Eye_White', x * EYE_X, EYE_Y, 0, 0, -0.001, [0.026, 0.032, 0.008]),
-      eyeEl('Iris', x * EYE_X, EYE_Y, 0, -0.003, 0.0015, [0.0205, 0.0265, 0.008]),
-      eyeEl('Highlight', x * EYE_X, EYE_Y, 0.0075, 0.0115, 0.0088, [0.0066, 0.0074, 0.003]),
-      eyeEl('Highlight', x * EYE_X, EYE_Y, -0.0065, -0.0105, 0.0088, [0.0036, 0.004, 0.003]),
-      eyeEl('Lash', x * EYE_X, EYE_Y, 0, 0.0285, 0.002, [0.027, 0.0034, 0.006], x * 0.1)],
+    sparkle: x => [eyeEl('Eye_White', x * EYE_X, EYE_Y, 0, 0, -0.001, [0.0214, 0.0262, 0.008]),
+      eyeEl('Iris', x * EYE_X, EYE_Y, 0, -0.0025, 0.0015, [0.0169, 0.0218, 0.008]),
+      eyeEl('Highlight', x * EYE_X, EYE_Y, 0.0062, 0.0095, 0.0088, [0.0055, 0.0061, 0.003]),
+      eyeEl('Highlight', x * EYE_X, EYE_Y, -0.0053, -0.0087, 0.0088, [0.003, 0.0033, 0.003]),
+      eyeEl('Lash', x * EYE_X, EYE_Y, 0, 0.0233, 0.002, [0.0225, 0.0029, 0.006], x * 0.1)],
   };
   const BROWS = {
     thick: x => [faceEl('Hair', x * 0.055, 0.058, 0, 0, 0.0, [0.027, 0.0078, 0.007], x * -0.08)],
