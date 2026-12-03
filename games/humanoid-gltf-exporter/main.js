@@ -886,6 +886,19 @@ const BONE_DISPLAY_KEY = "humanoid-gltf-exporter.boneDisplay";
 let boneDisplayOn = false;
 try { boneDisplayOn = localStorage.getItem(BONE_DISPLAY_KEY) === "on"; } catch (e) { /* 保存できない環境ではOFFのまま */ }
 const BONE_HIT_SCALE_ON = 1.35; // ON中は当たり判定の球をこの倍率に広げる
+// 近くにあるボーン同士の印が重なってタップしにくくならないよう、ON中だけ一部のボーンの
+// 「印と当たり判定」の位置を、レスト姿勢でのワールド座標の方向にずらす(ボーン名で指定)。
+//   Head: 真上(+Y)へ
+//   Hips: 体の後方(-Z)へ(体の外に出てよい)。正面から見ると奥へ下げた分だけ画面上ではSpineに近づいて
+//         しまうため、少しだけ下(-Y)にもずらして、どの向きからでもSpineと離れて見えるようにしている
+// ボーン本来の位置(回転の中心)は変えないので、ポーズ・キーフレーム・既存モーション・
+// GLBの書き出しには影響しない。ずらし量はボーンのローカル座標に直して持つため、
+// ボーンが回転すると印も一緒について動く
+const BONE_HANDLE_OFFSETS_WORLD = {
+  Head: [0, 0.12, 0],
+  Hips: [0, -0.07, -0.22],
+};
+let boneHandleOffsets = new Map(); // bone -> THREE.Vector3(ボーンのローカル座標)
 const boneMarkerGeo = new THREE.SphereGeometry(1, 14, 10);
 const boneMarkerMat = new THREE.MeshBasicMaterial({ color: 0x56c8ff, transparent: true, opacity: 0.88, depthTest: false, depthWrite: false });
 const boneMarkerSelMat = new THREE.MeshBasicMaterial({ color: 0xffd24c, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
@@ -903,6 +916,14 @@ function rebuildBoneDisplay() {
   boneMarkers = [];
   if (boneLines) { boneDisplayGroup.remove(boneLines); boneLines.geometry.dispose(); boneLines = null; }
   boneLinePairs = [];
+  boneHandleOffsets = new Map();
+  for (const b of allBones) {
+    const w = BONE_HANDLE_OFFSETS_WORLD[b.name];
+    if (!w) continue;
+    b.updateWorldMatrix(true, false);
+    const q = b.getWorldQuaternion(new THREE.Quaternion()).invert();
+    boneHandleOffsets.set(b, new THREE.Vector3(w[0], w[1], w[2]).applyQuaternion(q));
+  }
   for (const b of allBones) {
     const m = new THREE.Mesh(boneMarkerGeo, boneMarkerMat);
     m.renderOrder = 40;
@@ -923,7 +944,18 @@ function rebuildBoneDisplay() {
   applyBoneHitScale();
 }
 function applyBoneHitScale() {
-  for (const proxy of boneHitProxies) proxy.scale.setScalar(boneDisplayOn ? BONE_HIT_SCALE_ON : 1);
+  for (const proxy of boneHitProxies) {
+    proxy.scale.setScalar(boneDisplayOn ? BONE_HIT_SCALE_ON : 1);
+    const off = boneHandleOffsets.get(proxy.userData.bone);
+    if (off && boneDisplayOn) proxy.position.copy(off); else proxy.position.set(0, 0, 0);
+  }
+}
+// ボーンの「印の位置」(ON中はずらし量を加えたワールド座標)。OFFのときはボーン本来の位置
+function boneHandleWorldPosition(bone, out) {
+  const off = boneHandleOffsets.get(bone);
+  bone.updateWorldMatrix(true, false);
+  if (off && boneDisplayOn) return out.copy(off).applyMatrix4(bone.matrixWorld);
+  return out.setFromMatrixPosition(bone.matrixWorld);
 }
 // 描画のたびに、印と線をボーンの現在位置へ合わせ、選択中のボーンを強調する
 function updateBoneDisplay() {
@@ -931,7 +963,7 @@ function updateBoneDisplay() {
   if (!boneDisplayGroup.visible) return;
   for (const m of boneMarkers) {
     const b = m.userData.bone;
-    b.getWorldPosition(boneTmpPos);
+    boneHandleWorldPosition(b, boneTmpPos);
     m.position.copy(boneTmpPos);
     const selected = b === selectedBone;
     m.scale.setScalar(selected ? PROXY_RADIUS * 0.62 : PROXY_RADIUS * 0.4);
@@ -941,8 +973,8 @@ function updateBoneDisplay() {
     const arr = boneLines.geometry.attributes.position.array;
     let i = 0;
     for (const [p, c] of boneLinePairs) {
-      p.getWorldPosition(boneTmpPos); arr[i++] = boneTmpPos.x; arr[i++] = boneTmpPos.y; arr[i++] = boneTmpPos.z;
-      c.getWorldPosition(boneTmpPos); arr[i++] = boneTmpPos.x; arr[i++] = boneTmpPos.y; arr[i++] = boneTmpPos.z;
+      boneHandleWorldPosition(p, boneTmpPos); arr[i++] = boneTmpPos.x; arr[i++] = boneTmpPos.y; arr[i++] = boneTmpPos.z;
+      boneHandleWorldPosition(c, boneTmpPos); arr[i++] = boneTmpPos.x; arr[i++] = boneTmpPos.y; arr[i++] = boneTmpPos.z;
     }
     boneLines.geometry.attributes.position.needsUpdate = true;
   }
@@ -1026,7 +1058,7 @@ function pickBoneAt(clientX, clientY) {
   let best = null, bestDist = Infinity;
   for (const h of hits) {
     const bone = h.object.userData.bone;
-    bone.getWorldPosition(boneTmpPos);
+    boneHandleWorldPosition(bone, boneTmpPos);
     const d = raycaster.ray.distanceToPoint(boneTmpPos);
     if (d < bestDist) { bestDist = d; best = bone; }
   }
@@ -2713,6 +2745,8 @@ window.__fk = {
   getTimelineButtonsRect: () => document.getElementById("timelineButtons").getBoundingClientRect().toJSON(),
   getTimelineCanvasRect: () => timelineCanvas.getBoundingClientRect().toJSON(),
   isBoneDisplayOn: () => boneDisplayOn,
+  // ボーン常時表示ON中の「印の位置」(ずらし量込み)。ボーン本来の位置はgetBoneWorldPositionで取れる
+  getBoneHandleWorldPosition: (name) => { const b = boneNameToBone[name]; return b ? boneHandleWorldPosition(b, new THREE.Vector3()).toArray() : null; },
   setBoneDisplay,
   getBoneMarkerCount: () => boneMarkers.length,
   isBoneDisplayVisible: () => boneDisplayGroup.visible,
