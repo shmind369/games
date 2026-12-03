@@ -195,6 +195,15 @@
     round: (u) => { const t = clamp((-u.y - 0.25) / 0.75, 0, 1); return new V3(u.x * HR[0] * (1 + 0.06 * Math.sin(Math.PI * t)), u.y * HR[1], u.z * HR[2]); },
     long: (u) => { const t = clamp((-u.y - 0.25) / 0.75, 0, 1); return new V3(u.x * HR[0] * (1 - 0.13 * t), u.y * HR[1] * (1 + 0.2 * t * t), u.z * HR[2] * (1 - 0.04 * t) + 0.008 * t * Math.max(0, u.z)); },
     square: (u) => { const t = clamp((-u.y - 0.25) / 0.75, 0, 1); return new V3(u.x * HR[0] * (1 + 0.11 * t), Math.max(u.y * HR[1] * (1 + 0.05 * t), -HR[1] * 0.93), u.z * HR[2] * (1 + 0.035 * t)); },
+    // wide forehead, small pointed chin
+    heart: (u) => { const t = clamp((-u.y - 0.1) / 0.9, 0, 1), top = clamp((u.y - 0.1) / 0.9, 0, 1);
+      return new V3(u.x * HR[0] * (1 + 0.06 * top - 0.3 * t ** 1.6), u.y * HR[1] * (1 + 0.06 * t ** 2), u.z * HR[2] * (1 - 0.05 * t)); },
+    // full, round cheeks and a short jaw
+    chubby: (u) => { const t = clamp((-u.y - 0.05) / 0.95, 0, 1);
+      return new V3(u.x * HR[0] * (1 + 0.17 * Math.sin(Math.PI * Math.min(1, t * 1.15))), Math.max(u.y * HR[1] * 0.96, -HR[1] * 0.9), u.z * HR[2] * (1 + 0.04 * t)); },
+    // high cheekbones tapering to a sharp V chin
+    sharp: (u) => { const t = clamp((-u.y - 0.1) / 0.9, 0, 1);
+      return new V3(u.x * HR[0] * (1 + 0.05 * Math.sin(Math.PI * Math.min(1, t * 2)) - 0.34 * t ** 2), u.y * HR[1] * (1 + 0.16 * t ** 2.2), u.z * HR[2] * (1 - 0.06 * t)); },
   };
   function surfaceFrame(deform, dir) {
     const u = v(dir).normalize(), p = deform(u);
@@ -223,6 +232,8 @@
     pointed: { out: 0.168, y: 0.0, r: [0.015, 0.03, 0.068], pitch: -0.32, yaw: 0.42 },
     long: { out: 0.185, y: 0.005, r: [0.015, 0.032, 0.095], pitch: -0.38, yaw: 0.45 },
     small: { out: 0.15, y: -0.005, r: [0.013, 0.033, 0.028], pitch: 0, yaw: 0.2 },
+    round: { out: 0.152, y: -0.002, r: [0.014, 0.036, 0.034], pitch: 0, yaw: 0.12 },
+    big: { out: 0.158, y: 0.004, r: [0.016, 0.046, 0.042], pitch: -0.05, yaw: 0.3 },
   };
 
   /* ---------------- eyes / brows (anchored on the shared upper-face surface) ---------------- */
@@ -247,10 +258,29 @@
       eyeEl('Highlight', x * EYE_X, EYE_Y, 0.005, 0.005, 0.0085, [0.0042, 0.0045, 0.003])],
     dot: x => [eyeEl('Iris', x * EYE_X, EYE_Y, 0, -0.002, -0.0005, [0.012, 0.019, 0.008]),
       eyeEl('Highlight', x * EYE_X, EYE_Y, 0.004, 0.006, 0.0065, [0.004, 0.005, 0.003])],
+    // outer corners drooping: a gentle, sleepy-kind look
+    droop: x => [eyeEl('Eye_White', x * EYE_X, EYE_Y, 0, 0, -0.001, [0.025, 0.023, 0.008], -x * 0.28),
+      eyeEl('Iris', x * EYE_X, EYE_Y, 0, -0.002, 0.0015, [0.0155, 0.018, 0.008], -x * 0.28),
+      eyeEl('Lash', x * EYE_X, EYE_Y, 0, 0.0125, 0.002, [0.027, 0.0036, 0.006], -x * 0.28),
+      eyeEl('Highlight', x * EYE_X, EYE_Y, 0.005, 0.005, 0.0085, [0.0045, 0.005, 0.003])],
+    // heavy upper lids: the "unimpressed" half-open look
+    sleepy: x => [eyeEl('Eye_White', x * EYE_X, EYE_Y, 0, -0.002, -0.001, [0.025, 0.017, 0.008]),
+      eyeEl('Iris', x * EYE_X, EYE_Y, 0, -0.004, 0.0015, [0.0135, 0.0135, 0.008]),
+      eyeEl('Skin', x * EYE_X, EYE_Y, 0, 0.0075, 0.003, [0.029, 0.0105, 0.008]),
+      eyeEl('Lash', x * EYE_X, EYE_Y, 0, 0.0025, 0.0045, [0.029, 0.0028, 0.006])],
+    // large shiny eyes with two catch-lights
+    sparkle: x => [eyeEl('Eye_White', x * EYE_X, EYE_Y, 0, 0, -0.001, [0.026, 0.032, 0.008]),
+      eyeEl('Iris', x * EYE_X, EYE_Y, 0, -0.003, 0.0015, [0.0205, 0.0265, 0.008]),
+      eyeEl('Highlight', x * EYE_X, EYE_Y, 0.0075, 0.0115, 0.0088, [0.0066, 0.0074, 0.003]),
+      eyeEl('Highlight', x * EYE_X, EYE_Y, -0.0065, -0.0105, 0.0088, [0.0036, 0.004, 0.003]),
+      eyeEl('Lash', x * EYE_X, EYE_Y, 0, 0.0285, 0.002, [0.027, 0.0034, 0.006], x * 0.1)],
   };
   const BROWS = {
     thick: x => [faceEl('Hair', x * 0.055, 0.058, 0, 0, 0.0, [0.027, 0.0078, 0.007], x * -0.08)],
     thin: x => [faceEl('Hair', x * 0.057, 0.064, 0, 0, 0.0, [0.029, 0.0045, 0.005], x * 0.2)],
+    droop: x => [faceEl('Hair', x * 0.055, 0.058, 0, 0, 0.0, [0.026, 0.0065, 0.006], -x * 0.3)],
+    sharp: x => [faceEl('Hair', x * 0.054, 0.056, 0, 0, 0.0, [0.03, 0.0062, 0.006], x * 0.42)],
+    short: x => [faceEl('Hair', x * 0.047, 0.06, 0, 0, 0.0, [0.017, 0.0095, 0.007], x * 0.05)],
   };
 
   /* ---------------- hair (a shell around the shared cranium; uncovered areas sink inside the head) ---------------- */
@@ -388,15 +418,84 @@
     const out = [], rings = dressRings(S);
     out.push(loft('Cloth_Main', torsoW, rings, 40));
     out.push(band(0.8, 0.85, S, 0.022, 'Cloth_Sub'));
-    // apron: a flat panel following the skirt's slope
-    const top = ringAt(rings, 0.76), bot = ringAt(rings, 0.44);
-    const slope = ((bot[2] + bot[3]) - (top[2] + top[3])) / (0.76 - 0.44);
-    const mid = ringAt(rings, 0.6);
-    out.push(ellipsoid('Cloth_Sub', 'Hips', [0, 0.6, mid[2] + mid[3] + 0.01], [0.095, 0.16, 0.008], [-Math.atan(slope), 0, 0]));
     for (const [x, sd] of SIDES) {
       const L = limb(S);
       out.push(ellipsoid('Cloth_Main', sd + 'Arm', [x * 0.165, 1.055, 0], [K(S, 0.07, 0.083), 0.07, K(S, 0.07, 0.082)]));
       out.push(ellipsoid('Leather', sd + 'Foot', [x * 0.08, 0.042, 0.034], [K(S, 0.044, 0.05) + 0.008, 0.046, 0.096]));
+    }
+    return out;
+  }
+  // ----- long robe: straight, wide sleeves, sash, gold trim -----
+  function robePrims(S) {
+    const out = [], d = 0.016, L0 = limb(S), hip = cr(0.7, S, d + 0.03 * (S.m || 0)), mg = 1 + 0.1 * (S.m || 0);
+    const sr = (y, fx, fz) => scaleRing(hip, y, fx * mg, fz * mg);
+    out.push(loft('Cloth_Main', torsoW, [
+      [1.15, L0.neck + 0.016, L0.neck + 0.014, -0.005], cr(1.12, S, d), cr(1.08, S, d), cr(1.03, S, d), cr(0.98, S, d), cr(0.92, S, d), cr(0.86, S, d), cr(0.8, S, d), cr(0.74, S, d),
+      sr(0.66, 1.12, 1.2), sr(0.5, 1.28, 1.42), sr(0.34, 1.42, 1.62), sr(0.2, 1.52, 1.78), sr(0.1, 1.58, 1.88), sr(0.085, 1.58, 1.88),
+    ], 40));
+    out.push(loft('Accent', torsoW, [sr(0.12, 1.585, 1.89), sr(0.1, 1.595, 1.9), sr(0.08, 1.595, 1.9), sr(0.065, 1.585, 1.89)], 40));       // hem trim
+    out.push(band(0.78, 0.84, S, 0.03, 'Leather'));                                                                                   // sash
+    out.push(tube('Accent', 'Neck', [0, 1.1, -0.004], [0, 1.15, -0.004], L0.neck + 0.024, L0.neck + 0.018, 18));                          // collar trim
+    for (const [x, sd] of SIDES) {
+      const Jp = [J.el(x), [x * 0.211, 0.7, 0]];
+      out.push(...sleeveUpper(S, x, sd, 0.016, 'Cloth_Main'));
+      out.push(tube('Cloth_Main', sd + 'ForeArm', Jp[0], Jp[1], L0.foreArm[0] + 0.02, L0.foreArm[1] + 0.058));                              // flared sleeve
+      out.push(tube('Accent', sd + 'ForeArm', [x * 0.2095, 0.708, 0], Jp[1], L0.foreArm[1] + 0.06, L0.foreArm[1] + 0.058));
+      out.push(ellipsoid('Leather', sd + 'Foot', [x * 0.08, 0.042, 0.034], [K(S, 0.044, 0.05) + 0.008, 0.046, 0.096]));
+    }
+    return out;
+  }
+  // ----- shirt + vest + trousers -----
+  function vestPrims(S) {
+    const out = [], d = 0.012, dv = 0.026, L0 = limb(S), dp = 0.022;
+    out.push(loft('Cloth_Sub', torsoW, [
+      [1.145, L0.neck + 0.014, L0.neck + 0.012, -0.005], cr(1.12, S, d), cr(1.08, S, d), cr(1.03, S, d), cr(0.98, S, d), cr(0.92, S, d), cr(0.86, S, d), cr(0.8, S, d), cr(0.76, S, d),
+    ], 36));
+    out.push(tube('Cloth_Sub', 'Neck', [0, 1.125, -0.004], [0, 1.16, -0.004], L0.neck + 0.018, L0.neck + 0.012, 16));
+    out.push(loft('Cloth_Main', torsoW, [cr(1.33, S, dv - 0.01), cr(1.3, S, dv), cr(1.2, S, dv), cr(1.1, S, dv), cr(1.0, S, dv), cr(0.92, S, dv), cr(0.84, S, dv), cr(0.79, S, dv - 0.004)], 36));
+    out.push(loft('Leather', torsoW, [cr(0.82, S, dp), cr(0.77, S, dp), cr(0.73, S, dp), cr(0.69, S, dp), cr(0.65, S, dp), [0.612, 0.05, 0.045, 0]], 36));
+    const zf = y => frontZ(y, S, dv);
+    for (let i = 0; i < 3; i++) out.push(ellipsoid('Accent', 'Chest', [0, 1.22 - i * 0.12, zf(1.22 - i * 0.12) + 0.004], [0.01, 0.01, 0.006]));
+    for (const [x, sd] of SIDES) {
+      out.push(...sleeveUpper(S, x, sd, 0.013, 'Cloth_Sub'));
+      out.push(tube('Cloth_Sub', sd + 'ForeArm', J.el(x), [x * 0.211, 0.712, 0], L0.foreArm[0] + 0.014, L0.foreArm[1] + 0.02));
+      out.push(capsule('Cloth_Main', 'Chest', [x * 0.07, 1.3, zf(1.3) - 0.002], [x * 0.1, 1.38, -0.004], 0.014, 0.014));              // shoulder strap
+      out.push(capsule('Cloth_Main', 'Chest', [x * 0.1, 1.38, -0.004], [x * 0.08, 1.28, backZ(1.28, S, dv) + 0.002], 0.014, 0.014));
+      out.push(capsule('Leather', sd + 'UpLeg', J.hip(x), J.kn(x), L0.thigh[0] + 0.016, L0.thigh[1] + 0.016));
+      out.push(tube('Leather', sd + 'Leg', [x * 0.08, 0.41, 0], [x * 0.08, 0.2, 0], shinR(S, 0.41) + 0.016, shinR(S, 0.2) + 0.018));
+      out.push(...boots(S, x, sd, 0.2));
+    }
+    return out;
+  }
+  // ----- poncho over trousers -----
+  function ponchoPrims(S) {
+    const out = [], d = 0.012, L0 = limb(S), m = S.m || 0;
+    const pr = (y, f, g) => { const r = torsoAt(y, S); return [r[0], r[1] * f + 0.02 * m, r[2] * (g || f), r[3]]; };
+    out.push(loft('Cloth_Main', torsoW, [
+      [1.15, L0.neck + 0.018, L0.neck + 0.016, -0.005], pr(1.13, 1.3, 1.3), pr(1.09, 1.55, 1.45), pr(1.0, 1.75, 1.6), pr(0.9, 1.95, 1.72), pr(0.8, 2.1, 1.84), pr(0.72, 2.2, 1.92), pr(0.66, 2.26, 1.96),
+    ], 40));
+    out.push(loft('Accent', torsoW, [pr(0.72, 2.205, 1.925), pr(0.69, 2.235, 1.945), pr(0.665, 2.265, 1.965), pr(0.64, 2.28, 1.975)], 40));
+    out.push(loft('Cloth_Sub', torsoW, [cr(0.83, S, 0.02), cr(0.77, S, 0.022), cr(0.73, S, 0.022), cr(0.69, S, 0.022), cr(0.65, S, 0.022), [0.612, 0.05, 0.045, 0]], 36));
+    for (const [x, sd] of SIDES) {
+      out.push(capsule('Cloth_Sub', sd + 'UpLeg', J.hip(x), J.kn(x), L0.thigh[0] + 0.016, L0.thigh[1] + 0.016));
+      out.push(tube('Cloth_Sub', sd + 'Leg', [x * 0.08, 0.41, 0], [x * 0.08, 0.2, 0], shinR(S, 0.41) + 0.016, shinR(S, 0.2) + 0.018));
+      out.push(...boots(S, x, sd, 0.2));
+    }
+    return out;
+  }
+  // ----- sleeveless top + shorts + sandals -----
+  function tankPrims(S) {
+    const out = [], d = 0.012, L0 = limb(S), dp = 0.022;
+    out.push(loft('Cloth_Main', torsoW, [cr(1.31, S, d - 0.004), cr(1.28, S, d), cr(1.2, S, d), cr(1.12, S, d), cr(1.04, S, d), cr(0.96, S, d), cr(0.9, S, d), cr(0.84, S, d), cr(0.8, S, d + 0.004)], 36));
+    out.push(loft('Cloth_Sub', torsoW, [cr(0.84, S, dp), cr(0.8, S, dp), cr(0.76, S, dp), cr(0.72, S, dp), cr(0.68, S, dp), cr(0.64, S, dp), [0.612, 0.05, 0.045, 0]], 36));
+    out.push(band(0.8, 0.85, S, 0.03, 'Leather'));
+    for (const [x, sd] of SIDES) {
+      out.push(capsule('Cloth_Main', 'Chest', [x * 0.065, 1.29, frontZ(1.29, S, d) - 0.002], [x * 0.1, 1.4, -0.004], 0.012, 0.012));
+      out.push(capsule('Cloth_Main', 'Chest', [x * 0.1, 1.4, -0.004], [x * 0.075, 1.28, backZ(1.28, S, d) + 0.002], 0.012, 0.012));
+      const ul = J.hip(x), kn = J.kn(x), mid = [ul[0] + (kn[0] - ul[0]) * 0.6, ul[1] + (kn[1] - ul[1]) * 0.6, 0];
+      out.push(capsule('Cloth_Sub', sd + 'UpLeg', ul, mid, L0.thigh[0] + 0.02, L0.thigh[0] * 0.86 + 0.02));
+      out.push(ellipsoid('Leather', sd + 'Foot', [x * 0.08, 0.034, 0.04], [K(S, 0.044, 0.05) + 0.012, 0.03, 0.1]));
+      out.push(tube('Leather', sd + 'Foot', [x * 0.08, 0.075, 0.0], [x * 0.08, 0.06, 0.0], 0.044, 0.046, 14, 1));
     }
     return out;
   }
@@ -461,11 +560,20 @@
     { file: 'heads/head_01.glb', meta: { category: 'head', id: 'head_01', name: 'まる顔' }, prims: () => headPrims('round', EARS.pointed) },
     { file: 'heads/head_02.glb', meta: { category: 'head', id: 'head_02', name: '面長' }, prims: () => headPrims('long', EARS.long) },
     { file: 'heads/head_03.glb', meta: { category: 'head', id: 'head_03', name: '角あご' }, prims: () => headPrims('square', EARS.small) },
+    { file: 'heads/head_04.glb', meta: { category: 'head', id: 'head_04', name: 'ハート顔' }, prims: () => headPrims('heart', EARS.round) },
+    { file: 'heads/head_05.glb', meta: { category: 'head', id: 'head_05', name: 'ほおぶくれ' }, prims: () => headPrims('chubby', EARS.big) },
+    { file: 'heads/head_06.glb', meta: { category: 'head', id: 'head_06', name: 'シャープ顔' }, prims: () => headPrims('sharp', EARS.pointed) },
     { file: 'eyes/eyes_01.glb', meta: { category: 'eyes', id: 'eyes_01', name: 'ぱっちり' }, prims: () => [...EYES.big(1), ...EYES.big(-1)] },
     { file: 'eyes/eyes_02.glb', meta: { category: 'eyes', id: 'eyes_02', name: 'きりっと' }, prims: () => [...EYES.almond(1), ...EYES.almond(-1)] },
     { file: 'eyes/eyes_03.glb', meta: { category: 'eyes', id: 'eyes_03', name: 'つぶら' }, prims: () => [...EYES.dot(1), ...EYES.dot(-1)] },
+    { file: 'eyes/eyes_04.glb', meta: { category: 'eyes', id: 'eyes_04', name: 'たれ目' }, prims: () => [...EYES.droop(1), ...EYES.droop(-1)] },
+    { file: 'eyes/eyes_05.glb', meta: { category: 'eyes', id: 'eyes_05', name: 'ジト目' }, prims: () => [...EYES.sleepy(1), ...EYES.sleepy(-1)] },
+    { file: 'eyes/eyes_06.glb', meta: { category: 'eyes', id: 'eyes_06', name: 'きらきら' }, prims: () => [...EYES.sparkle(1), ...EYES.sparkle(-1)] },
     { file: 'brows/brows_01.glb', meta: { category: 'brows', id: 'brows_01', name: '太眉' }, prims: () => [...BROWS.thick(1), ...BROWS.thick(-1)] },
     { file: 'brows/brows_02.glb', meta: { category: 'brows', id: 'brows_02', name: '細眉' }, prims: () => [...BROWS.thin(1), ...BROWS.thin(-1)] },
+    { file: 'brows/brows_03.glb', meta: { category: 'brows', id: 'brows_03', name: 'たれ眉' }, prims: () => [...BROWS.droop(1), ...BROWS.droop(-1)] },
+    { file: 'brows/brows_04.glb', meta: { category: 'brows', id: 'brows_04', name: 'きりっと眉' }, prims: () => [...BROWS.sharp(1), ...BROWS.sharp(-1)] },
+    { file: 'brows/brows_05.glb', meta: { category: 'brows', id: 'brows_05', name: 'ちょん眉' }, prims: () => [...BROWS.short(1), ...BROWS.short(-1)] },
     { file: 'hair/hair_01.glb', meta: { category: 'hair', id: 'hair_01', name: 'ショート' }, prims: HAIR.short },
     { file: 'hair/hair_02.glb', meta: { category: 'hair', id: 'hair_02', name: 'ポニーテール' }, prims: HAIR.ponytail },
     { file: 'hair/hair_03.glb', meta: { category: 'hair', id: 'hair_03', name: 'ボブ＋おだんご' }, prims: HAIR.bob },
@@ -475,6 +583,10 @@
     { file: 'clothes/clothes_02.glb', meta: { category: 'clothes', id: 'clothes_02', name: '村娘のワンピース', excludes: { body: ['body_03', 'body_04'] } }, prims: dressPrims, shaped: true },
     { file: 'clothes/clothes_03.glb', meta: { category: 'clothes', id: 'clothes_03', name: '農夫のオーバーオール' }, prims: overallPrims, shaped: true },
     { file: 'clothes/clothes_04.glb', meta: { category: 'clothes', id: 'clothes_04', name: '旅の若者のシャツ' }, prims: shirtPrims, shaped: true },
+    { file: 'clothes/clothes_05.glb', meta: { category: 'clothes', id: 'clothes_05', name: '賢者のローブ' }, prims: robePrims, shaped: true },
+    { file: 'clothes/clothes_06.glb', meta: { category: 'clothes', id: 'clothes_06', name: 'ベストとシャツ' }, prims: vestPrims, shaped: true },
+    { file: 'clothes/clothes_07.glb', meta: { category: 'clothes', id: 'clothes_07', name: '旅人のケープ' }, prims: ponchoPrims, shaped: true },
+    { file: 'clothes/clothes_08.glb', meta: { category: 'clothes', id: 'clothes_08', name: '夏のタンクトップ' }, prims: tankPrims, shaped: true },
     { file: 'accessories/acc_01.glb', meta: { category: 'accessory', id: 'acc_01', name: 'バンダナ', excludes: { hair: ['hair_03'] } }, prims: bandanaPrims },
     { file: 'accessories/acc_03.glb', meta: { category: 'accessory', id: 'acc_03', name: 'あごひげ', excludes: { body: ['body_01', 'body_02'] } }, prims: beardPrims },
     { file: 'accessories/acc_02.glb', meta: { category: 'accessory', id: 'acc_02', name: 'マフラー' }, prims: scarfPrims, shaped: true },
