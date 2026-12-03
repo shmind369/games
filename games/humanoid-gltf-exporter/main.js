@@ -875,6 +875,89 @@ let boneHitProxies = [];
 // (allBones)に合わせてボーン選択ドロップダウン・タップ選択用の当たり
 // 判定プロキシ・ヒンジ軸を作り直す。以前はこれらをモジュール最上位で
 // 1回だけ実行していたが、モデルを差し替え可能にしたことで関数化した
+// ---------- ボーン常時表示モード ----------
+// ボーンを掴みやすく(タップしやすく)するためのモード。ONにすると、全ボーンの位置に
+// 丸い印(選択中は金色で大きく)と、親子をつなぐ線を、モデルの内側でも見えるように
+// 常に表示し、タップの当たり判定(目に見えない球)も少し広げる。
+// 印と線はモデル(root)ではなくscene直下の専用グループに置き、毎フレームボーンの
+// ワールド位置に追従させる。そのためGLBの書き出しデータには一切含まれない。
+// ポーズ・キーフレーム・ボーン操作のロジックには影響しない
+const BONE_DISPLAY_KEY = "humanoid-gltf-exporter.boneDisplay";
+let boneDisplayOn = false;
+try { boneDisplayOn = localStorage.getItem(BONE_DISPLAY_KEY) === "on"; } catch (e) { /* 保存できない環境ではOFFのまま */ }
+const BONE_HIT_SCALE_ON = 1.35; // ON中は当たり判定の球をこの倍率に広げる
+const boneMarkerGeo = new THREE.SphereGeometry(1, 14, 10);
+const boneMarkerMat = new THREE.MeshBasicMaterial({ color: 0x56c8ff, transparent: true, opacity: 0.88, depthTest: false, depthWrite: false });
+const boneMarkerSelMat = new THREE.MeshBasicMaterial({ color: 0xffd24c, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
+const boneLineMat = new THREE.LineBasicMaterial({ color: 0x8fb8ff, transparent: true, opacity: 0.75, depthTest: false, depthWrite: false });
+const boneDisplayGroup = new THREE.Group();
+boneDisplayGroup.name = "BoneDisplay";
+boneDisplayGroup.visible = false;
+scene.add(boneDisplayGroup);
+let boneMarkers = [];
+let boneLines = null;
+let boneLinePairs = [];
+const boneTmpPos = new THREE.Vector3();
+function rebuildBoneDisplay() {
+  for (const m of boneMarkers) boneDisplayGroup.remove(m);
+  boneMarkers = [];
+  if (boneLines) { boneDisplayGroup.remove(boneLines); boneLines.geometry.dispose(); boneLines = null; }
+  boneLinePairs = [];
+  for (const b of allBones) {
+    const m = new THREE.Mesh(boneMarkerGeo, boneMarkerMat);
+    m.renderOrder = 40;
+    m.frustumCulled = false;
+    m.userData.bone = b;
+    boneDisplayGroup.add(m);
+    boneMarkers.push(m);
+    if (b.parent && b.parent.isBone) boneLinePairs.push([b.parent, b]);
+  }
+  if (boneLinePairs.length > 0) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(boneLinePairs.length * 6), 3));
+    boneLines = new THREE.LineSegments(geo, boneLineMat);
+    boneLines.renderOrder = 39;
+    boneLines.frustumCulled = false;
+    boneDisplayGroup.add(boneLines);
+  }
+  applyBoneHitScale();
+}
+function applyBoneHitScale() {
+  for (const proxy of boneHitProxies) proxy.scale.setScalar(boneDisplayOn ? BONE_HIT_SCALE_ON : 1);
+}
+// 描画のたびに、印と線をボーンの現在位置へ合わせ、選択中のボーンを強調する
+function updateBoneDisplay() {
+  boneDisplayGroup.visible = boneDisplayOn && boneMarkers.length > 0;
+  if (!boneDisplayGroup.visible) return;
+  for (const m of boneMarkers) {
+    const b = m.userData.bone;
+    b.getWorldPosition(boneTmpPos);
+    m.position.copy(boneTmpPos);
+    const selected = b === selectedBone;
+    m.scale.setScalar(selected ? PROXY_RADIUS * 0.62 : PROXY_RADIUS * 0.4);
+    m.material = selected ? boneMarkerSelMat : boneMarkerMat;
+  }
+  if (boneLines) {
+    const arr = boneLines.geometry.attributes.position.array;
+    let i = 0;
+    for (const [p, c] of boneLinePairs) {
+      p.getWorldPosition(boneTmpPos); arr[i++] = boneTmpPos.x; arr[i++] = boneTmpPos.y; arr[i++] = boneTmpPos.z;
+      c.getWorldPosition(boneTmpPos); arr[i++] = boneTmpPos.x; arr[i++] = boneTmpPos.y; arr[i++] = boneTmpPos.z;
+    }
+    boneLines.geometry.attributes.position.needsUpdate = true;
+  }
+}
+const boneModeBtn = document.getElementById("boneModeBtn");
+function setBoneDisplay(on) {
+  boneDisplayOn = !!on;
+  try { localStorage.setItem(BONE_DISPLAY_KEY, boneDisplayOn ? "on" : "off"); } catch (e) { /* 保存できなくても動作には影響しない */ }
+  boneModeBtn.setAttribute("aria-pressed", String(boneDisplayOn));
+  applyBoneHitScale();
+  updateBoneDisplay();
+}
+boneModeBtn.setAttribute("aria-pressed", String(boneDisplayOn));
+boneModeBtn.addEventListener("click", () => setBoneDisplay(!boneDisplayOn));
+
 function rebuildSkeletonAndUI(bonesList) {
   allBones = bonesList;
   skeleton = allBones.length > 0 ? new THREE.Skeleton(allBones) : null;
@@ -906,6 +989,7 @@ function rebuildSkeletonAndUI(bonesList) {
   }
 
   recomputeHingeAndSideAxis(allBones);
+  rebuildBoneDisplay();
   setSelectedBone(null);
 }
 
@@ -935,7 +1019,18 @@ function setRaycasterFromClient(clientX, clientY, key) {
 function pickBoneAt(clientX, clientY) {
   setRaycasterFromClient(clientX, clientY, viewAt(clientX, clientY));
   const hits = raycaster.intersectObjects(boneHitProxies, false);
-  return hits.length > 0 ? hits[0].object.userData.bone : null;
+  if (hits.length === 0) return null;
+  if (!boneDisplayOn) return hits[0].object.userData.bone;
+  // ボーン常時表示がONのときは、見えている丸い印を狙ってタップするため、レイ(タップ位置)に
+  // いちばん近い印のボーンを選ぶ(カメラに近い球が優先されて、別のボーンになるのを防ぐ)
+  let best = null, bestDist = Infinity;
+  for (const h of hits) {
+    const bone = h.object.userData.bone;
+    bone.getWorldPosition(boneTmpPos);
+    const d = raycaster.ray.distanceToPoint(boneTmpPos);
+    if (d < bestDist) { bestDist = d; best = bone; }
+  }
+  return best;
 }
 
 // 3Dカーソルの配置先となる平面の法線(=そのビューにとっての奥行き軸)。
@@ -1487,7 +1582,6 @@ function drawTimelineRuler() {
   // 全体表示では5フレームごと、十分に拡大すると1フレームごとに番号が出る
   const pxPerFrame = (cssW - TIMELINE_MARGIN_X * 2) / tlSpan();
   const labelStep = [1, 2, 5, 10].find((st) => st * pxPerFrame >= 26) || 10;
-  const badgeLeft = tlZoom > 1.001 ? cssW - 4 - (timelineZoomBadge.offsetWidth || 86) : null;
   const f0 = Math.max(0, Math.floor(tlOffset) - 1), f1 = Math.min(TOTAL_FRAMES, Math.ceil(tlOffset + tlSpan()) + 1);
   for (let f = f0; f <= f1; f++) {
     const x = Math.round(timelineFrameToX(f, cssW)) + 0.5;
@@ -1500,7 +1594,7 @@ function drawTimelineRuler() {
     timelineCtx.moveTo(x, tickTop);
     timelineCtx.lineTo(x, baseY);
     timelineCtx.stroke();
-    if (isMajor && !(badgeLeft !== null && x > badgeLeft - 8)) { // 拡大表示のバッジの下になる番号は描かない
+    if (isMajor) {
       timelineCtx.fillStyle = "rgba(214,224,246,0.9)";
       timelineCtx.fillText(String(f), x, cssH * 0.33);
     }
@@ -2471,6 +2565,7 @@ function render() {
   }
 
   updateGizmoTransform();
+  updateBoneDisplay();
   controls.update();
 
   const canvasH = canvas.clientHeight || window.innerHeight;
@@ -2617,6 +2712,10 @@ window.__fk = {
   // タイムラインのレイアウト・キーフレームドラッグのテスト/デバッグ用
   getTimelineButtonsRect: () => document.getElementById("timelineButtons").getBoundingClientRect().toJSON(),
   getTimelineCanvasRect: () => timelineCanvas.getBoundingClientRect().toJSON(),
+  isBoneDisplayOn: () => boneDisplayOn,
+  setBoneDisplay,
+  getBoneMarkerCount: () => boneMarkers.length,
+  isBoneDisplayVisible: () => boneDisplayGroup.visible,
   getTimelineZoom: () => ({ zoom: tlZoom, offset: tlOffset, span: tlSpan() }),
   setTimelineZoom: (zoom, anchorFrame, anchorRatio) => setTimelineZoom(zoom, anchorFrame, anchorRatio == null ? 0.5 : anchorRatio),
   resetTimelineZoom,
