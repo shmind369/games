@@ -2998,3 +2998,20 @@ GLBの読み込み(📥ボタン・`?model=`URLパラメータ双方)は従来�
 - ボーン本来の位置(回転の中心)は変えていない。既存のモーション(Hips・Headの回転を含む)、ポーズ、キーフレーム、GLB書き出しは従来どおり。ずらし量はボーンのローカル座標で持つので、回転しても印は一緒に動く。OFFのときの印・判定は従来の位置のまま。
 - 回転ギズモは、ボーン本来の位置(回転の中心)に出る。ボーン名が `Head` / `Hips` の読み込みモデルにも同じずらしが入る。
 - テスト用フックに `getBoneHandleWorldPosition`(ずらし量込みの印の位置)を追加。
+
+### 可動フィギュア風ドール(`?model=doll`)
+
+参考画像(Tポーズの素体フィギュア: 丸い頭・大きな黒目・クロップトップ風の胸パーツ・
+ショーツ型の骨盤・球体関節・ミトン型の手・ブーツ)をもとに、Three.jsのプリミティブ
+(楕円体・カプセル・断面ロフト)を組み合わせて手続き的にモデリングし、リギングした。
+
+- 生成: `node tools/build_doll.mjs`(Playwrightのヘッドレスブラウザで
+  `tools/build_doll.html`→`tools/build_doll.js`を実行し、GLTFExporterで
+  `assets/doll_rigged.glb`を書き出す)
+- 確認: `index.html?model=doll`。3面図のプレビューは`tools/preview_doll.html`
+- ボーンはボクサーと同じ19本・同じ名前と階層(Hips/Spine/Chest/Neck/Head、
+  Left/Right の Shoulder・UpperArm・Forearm・Hand、UpperLeg・LowerLeg・Foot)なので、
+  既存のポーズ・アニメーション・肘/膝のヒンジ判定がそのまま使える
+- 可動フィギュアらしく、各パーツは1本のボーンにだけ追従する剛体スキニング(ウェイト1.0)。
+  関節部分には球体パーツを重ねてあるので、曲げても隙間が見えにくい
+- マテリアル: Body(本体のグレー)・Sole(靴底)・Eye(黒目・まつ毛)・EyeHi(ハイライト)・Brow(眉)
