@@ -1413,12 +1413,55 @@ const timeReadoutEl = document.getElementById("timeReadout");
 const timelineCanvas = document.getElementById("timelineCanvas");
 const timelineCtx = timelineCanvas.getContext("2d");
 const TIMELINE_MARGIN_X = 6;
-const MAJOR_TICK_STEP = 5;
+
+// ---------- タイムラインの拡大縮小(ピンチ) ----------
+// 1フレーム単位でキーフレームを打つときに作業しやすいよう、タイムラインの表示範囲を
+// 拡大できる。tlZoomは倍率(1=全体表示)、tlOffsetは表示範囲の左端のフレーム番号。
+// 表示されるフレーム数(span)は TOTAL_FRAMES / tlZoom。最大でも約6フレーム分まで拡大できる。
+// データ(キーフレームの時刻・フレーム番号の計算)はいっさい変えず、表示と
+// タッチ位置→フレームの換算だけが、この表示範囲に従う
+const TL_MAX_ZOOM = 10;
+let tlZoom = 1;
+let tlOffset = 0;
+let tlTouching = false; // 指でタイムラインを触っている間は、再生位置への自動追従をしない
+const tlSpan = () => TOTAL_FRAMES / tlZoom;
+function clampTimelineView() {
+  tlZoom = Math.max(1, Math.min(TL_MAX_ZOOM, tlZoom));
+  tlOffset = Math.max(0, Math.min(TOTAL_FRAMES - tlSpan(), tlOffset));
+}
+// anchorFrameが、タイムライン上の横位置の割合anchorRatio(0〜1)に来るように倍率を変える
+function setTimelineZoom(zoom, anchorFrame, anchorRatio) {
+  tlZoom = zoom;
+  tlOffset = anchorFrame - anchorRatio * tlSpan();
+  clampTimelineView();
+  drawTimelineRuler();
+}
+function resetTimelineZoom() {
+  tlZoom = 1; tlOffset = 0;
+  drawTimelineRuler();
+}
+// 再生・フレーム移動で現在位置が表示範囲の外に出たら、表示範囲を追従させる
+function followPlayhead() {
+  if (tlZoom <= 1.001 || tlTouching) return;
+  const f = frameOf(currentTime), span = tlSpan();
+  if (f < tlOffset || f > tlOffset + span) {
+    tlOffset = f - span * 0.5;
+    clampTimelineView();
+  }
+}
 
 function timelineFrameToX(frame, cssW) {
   const usableW = cssW - TIMELINE_MARGIN_X * 2;
-  return TIMELINE_MARGIN_X + (frame / TOTAL_FRAMES) * usableW;
+  return TIMELINE_MARGIN_X + ((frame - tlOffset) / tlSpan()) * usableW;
 }
+
+const timelineZoomBadge = document.getElementById("timelineZoomBadge");
+function updateZoomBadge() {
+  const zoomed = tlZoom > 1.001;
+  timelineZoomBadge.hidden = !zoomed;
+  if (zoomed) timelineZoomBadge.textContent = `×${tlZoom.toFixed(1)}  全体`;
+}
+timelineZoomBadge.addEventListener("click", resetTimelineZoom);
 
 function drawTimelineRuler() {
   const cssW = timelineCanvas.clientWidth;
@@ -1440,9 +1483,16 @@ function drawTimelineRuler() {
   rail.addColorStop(0, "rgba(130,165,255,0.35)"); rail.addColorStop(1, "rgba(130,165,255,0.1)");
   timelineCtx.fillStyle = rail;
   timelineCtx.fillRect(TIMELINE_MARGIN_X, baseY, cssW - TIMELINE_MARGIN_X * 2, 1);
-  for (let f = 0; f <= TOTAL_FRAMES; f++) {
+  // 拡大率に応じて、番号を付ける間隔を選ぶ(番号どうしが26px以上離れる最小の間隔)。
+  // 全体表示では5フレームごと、十分に拡大すると1フレームごとに番号が出る
+  const pxPerFrame = (cssW - TIMELINE_MARGIN_X * 2) / tlSpan();
+  const labelStep = [1, 2, 5, 10].find((st) => st * pxPerFrame >= 26) || 10;
+  const badgeLeft = tlZoom > 1.001 ? cssW - 4 - (timelineZoomBadge.offsetWidth || 86) : null;
+  const f0 = Math.max(0, Math.floor(tlOffset) - 1), f1 = Math.min(TOTAL_FRAMES, Math.ceil(tlOffset + tlSpan()) + 1);
+  for (let f = f0; f <= f1; f++) {
     const x = Math.round(timelineFrameToX(f, cssW)) + 0.5;
-    const isMajor = f % MAJOR_TICK_STEP === 0;
+    if (x < -2 || x > cssW + 2) continue;
+    const isMajor = f % labelStep === 0;
     timelineCtx.lineWidth = isMajor ? 1.6 : 1;
     timelineCtx.strokeStyle = isMajor ? "rgba(236,242,255,0.92)" : "rgba(160,180,225,0.34)";
     const tickTop = isMajor ? cssH * 0.4 : cssH * 0.6;
@@ -1450,7 +1500,7 @@ function drawTimelineRuler() {
     timelineCtx.moveTo(x, tickTop);
     timelineCtx.lineTo(x, baseY);
     timelineCtx.stroke();
-    if (isMajor) {
+    if (isMajor && !(badgeLeft !== null && x > badgeLeft - 8)) { // 拡大表示のバッジの下になる番号は描かない
       timelineCtx.fillStyle = "rgba(214,224,246,0.9)";
       timelineCtx.fillText(String(f), x, cssH * 0.33);
     }
@@ -1501,6 +1551,7 @@ function drawTimelineRuler() {
   timelineCtx.lineTo(curX, cssH - 1);
   timelineCtx.stroke();
   timelineCtx.restore();
+  updateZoomBadge();
 }
 
 // ---------- タイムラインの高さをドラッグで伸縮 ----------
@@ -1568,6 +1619,7 @@ function setCurrentTime(t) {
   const frame = frameOf(currentTime);
   frameReadoutEl.textContent = `Frame: ${frame} / ${TOTAL_FRAMES}`;
   timeReadoutEl.textContent = `Time: ${currentTime.toFixed(3)}s`;
+  followPlayhead();
   drawTimelineRuler();
 }
 
@@ -1576,7 +1628,7 @@ function frameFromClientX(clientX) {
   const usableW = rect.width - TIMELINE_MARGIN_X * 2;
   const x = clientX - rect.left - TIMELINE_MARGIN_X;
   const ratio = usableW > 0 ? x / usableW : 0;
-  return Math.max(0, Math.min(TOTAL_FRAMES, Math.round(ratio * TOTAL_FRAMES)));
+  return Math.max(0, Math.min(TOTAL_FRAMES, Math.round(tlOffset + ratio * tlSpan())));
 }
 
 // ---------- キーフレーム♦のドラッグ移動 ----------
@@ -1768,6 +1820,85 @@ timelineCanvas.addEventListener("pointercancel", () => {
   drawTimelineRuler();
 });
 window.addEventListener("resize", drawTimelineRuler);
+
+// ---------- ピンチ(2本指)でタイムラインを拡大縮小・横移動 ----------
+// 2本指で触ると、1本目の指で始まっていたスクラブ・キーフレームのドラッグは取り消し
+// (現在位置・選択状態は触る前に戻す)、以後は2本指の間隔=拡大率、2本指の中心の
+// 移動=横スクロールとして扱う。2本の指を離したあとも、残った指が全部離れるまでは
+// スクラブを再開しない(拡大後にうっかり現在位置が動かないようにするため)。
+// 通常のスクラブ・キーフレーム操作より先に実行されるよう、キャプチャフェーズで登録する
+const tlPointers = new Map();
+let tlPinch = null;
+let tlPinchResidual = false;
+let tlPre = null; // 1本目の指が触れる直前の現在位置と選択状態
+function tlRatioAtClientX(clientX) {
+  const rect = timelineCanvas.getBoundingClientRect();
+  const usableW = rect.width - TIMELINE_MARGIN_X * 2;
+  return usableW > 0 ? (clientX - rect.left - TIMELINE_MARGIN_X) / usableW : 0;
+}
+function tlPointerDistMid() {
+  const [a, b] = [...tlPointers.values()];
+  return { dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), midX: (a.x + b.x) / 2 };
+}
+timelineCanvas.addEventListener("pointerdown", (evt) => {
+  tlTouching = true;
+  tlPointers.set(evt.pointerId, { x: evt.clientX, y: evt.clientY });
+  if (tlPointers.size === 1) {
+    tlPre = { time: currentTime, selected: selectedKeyframeTime };
+    return;
+  }
+  evt.stopImmediatePropagation();
+  if (tlPointers.size === 2 && !tlPinch) {
+    // 1本目の指で始まっていた操作を取り消し、触る前の状態に戻す
+    timelineDragging = false;
+    keyframeDragState = null;
+    if (tlPre) {
+      selectedKeyframeTime = tlPre.selected;
+      updateDeleteKeyframeBtnState();
+      setCurrentTime(tlPre.time);
+      if (!posePlaying) applyPoseAtTime(currentTime);
+    }
+    const { dist, midX } = tlPointerDistMid();
+    const ratio = tlRatioAtClientX(midX);
+    tlPinch = { startDist: dist, startZoom: tlZoom, anchorFrame: tlOffset + ratio * tlSpan() };
+    tlPinchResidual = true;
+  }
+}, { capture: true });
+timelineCanvas.addEventListener("pointermove", (evt) => {
+  if (tlPointers.has(evt.pointerId)) tlPointers.set(evt.pointerId, { x: evt.clientX, y: evt.clientY });
+  if (tlPinch && tlPointers.size >= 2) {
+    const { dist, midX } = tlPointerDistMid();
+    tlZoom = Math.max(1, Math.min(TL_MAX_ZOOM, tlPinch.startZoom * (dist / tlPinch.startDist)));
+    tlOffset = tlPinch.anchorFrame - tlRatioAtClientX(midX) * tlSpan(); // 中心の移動で横スクロールもできる
+    clampTimelineView();
+    drawTimelineRuler();
+    evt.stopImmediatePropagation();
+  } else if (tlPinchResidual) {
+    evt.stopImmediatePropagation();
+  }
+}, { capture: true });
+function tlPointerEnd(evt) {
+  tlPointers.delete(evt.pointerId);
+  const residual = tlPinchResidual;
+  if (tlPointers.size < 2) tlPinch = null;
+  if (tlPointers.size === 0) { tlPinchResidual = false; tlTouching = false; tlPre = null; }
+  if (residual) evt.stopImmediatePropagation();
+}
+timelineCanvas.addEventListener("pointerup", tlPointerEnd, { capture: true });
+timelineCanvas.addEventListener("pointercancel", tlPointerEnd, { capture: true });
+// パソコン: Ctrl+ホイール(トラックパッドのピンチ含む)で拡大縮小、Shift+ホイール/横スクロールで横移動
+timelineCanvas.addEventListener("wheel", (evt) => {
+  evt.preventDefault();
+  if (evt.ctrlKey || evt.metaKey) {
+    const ratio = tlRatioAtClientX(evt.clientX), anchor = tlOffset + ratio * tlSpan();
+    setTimelineZoom(tlZoom * Math.exp(-evt.deltaY * 0.01), anchor, ratio);
+  } else if (tlZoom > 1.001) {
+    const usableW = timelineCanvas.clientWidth - TIMELINE_MARGIN_X * 2;
+    tlOffset += ((evt.deltaX || evt.deltaY) / usableW) * tlSpan();
+    clampTimelineView();
+    drawTimelineRuler();
+  }
+}, { passive: false });
 
 const keyframeBtn = document.getElementById("keyframeBtn");
 const posePlayBtn = document.getElementById("posePlayBtn");
@@ -2486,6 +2617,9 @@ window.__fk = {
   // タイムラインのレイアウト・キーフレームドラッグのテスト/デバッグ用
   getTimelineButtonsRect: () => document.getElementById("timelineButtons").getBoundingClientRect().toJSON(),
   getTimelineCanvasRect: () => timelineCanvas.getBoundingClientRect().toJSON(),
+  getTimelineZoom: () => ({ zoom: tlZoom, offset: tlOffset, span: tlSpan() }),
+  setTimelineZoom: (zoom, anchorFrame, anchorRatio) => setTimelineZoom(zoom, anchorFrame, anchorRatio == null ? 0.5 : anchorRatio),
+  resetTimelineZoom,
   frameToClientX: (frame) => {
     const rect = timelineCanvas.getBoundingClientRect();
     return rect.left + timelineFrameToX(frame, timelineCanvas.clientWidth);
