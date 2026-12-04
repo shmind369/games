@@ -1137,6 +1137,22 @@ function refreshMorphUI() {
   syncMorphSliders();
 }
 morphBtn.addEventListener("click", () => setMorphPanelOpen(morphPanel.hidden));
+// パネルの外をタップしたら閉じる(「手」ボタン・パネル内の操作は除く)。
+// 3Dビューのドラッグ(視点回転・ボーン回転)の開始では閉じないよう、ほとんど動かずに
+// 指を離した「タップ」だけを対象にする。タップ自体は、その下のビュー・ボタンにも
+// そのまま届く(ボーン選択などの操作は妨げない)
+let outsideTapStart = null;
+document.addEventListener("pointerdown", (e) => {
+  outsideTapStart = !morphPanel.hidden && !morphPanel.contains(e.target) && !morphWrap.contains(e.target)
+    ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
+}, true);
+document.addEventListener("pointerup", (e) => {
+  const st = outsideTapStart;
+  outsideTapStart = null;
+  if (!st || st.id !== e.pointerId || morphPanel.hidden) return;
+  if (Math.hypot(e.clientX - st.x, e.clientY - st.y) < 10) setMorphPanelOpen(false);
+}, true);
+document.addEventListener("pointercancel", () => { outsideTapStart = null; }, true);
 document.getElementById("morphResetBtn").addEventListener("click", () => {
   setMorphWeights(Object.fromEntries(morphNames.map((n) => [n, 0])));
 });
