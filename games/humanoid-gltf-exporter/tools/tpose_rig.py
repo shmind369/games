@@ -75,6 +75,9 @@ PRESETS = {
         HIP_X=0.125,
         HEAD_ALL_X=True,
         JOINT_TEXTURE_UV=True,
+        # 親指はTポーズで手首(WRIST_X)より腕側から前(+Z)・下へ出ているので、
+        # x>=0.535 かつ z>=0.005 かつ y<1.33 の範囲を前腕ではなく手に含める(握るときに親指も曲げられるように)
+        THUMB_BOX=(0.535, 0.005, 1.33),
     ),
     # anime_boy: Tripo製・テクスチャなし(単色グレー)。1つのメッシュに3体入って
     # いるため、KEEPで一番大きい正面向きの1体(元の座標で x<0.15, z>0.1 の範囲)
@@ -164,6 +167,7 @@ def clip(poly, n, d):
 
 X, Y = (1, 0, 0), (0, 1, 0)
 nX, nY = (-1, 0, 0), (0, -1, 0)
+Z, nZ = (0, 0, 1), (0, 0, -1)
 def above(y, m=0): return (Y, y - m)
 def below(y, m=0): return (nY, -(y + m))
 def right_of(x, m=0): return (X, x - m)    # x >= x0
@@ -328,6 +332,20 @@ def rig(src, c):
         "RightLowerLeg": [[below(KY, M), above(AY), left_of(0)]],
         "RightFoot": [[below(AY, M), left_of(0)]],
     }
+    if "THUMB_BOX" in c:
+        # 手首より腕側にある親指の範囲を前腕から外して手へ移す(凸領域の和で前腕を作り直す)
+        TX, TZ, TY = c["THUMB_BOX"]
+        for side, sg in (("Left", 1), ("Right", -1)):
+            fore_x = [right_of(EX, M), left_of(WX)] if sg > 0 else [left_of(-EX, M), right_of(-WX)]
+            base = [above(AMY), *arm_top] + fore_x
+            in_x = right_of(TX) if sg > 0 else left_of(-TX)
+            out_x = left_of(TX) if sg > 0 else right_of(-TX)
+            regions[side + "Forearm"] = [
+                base + [(nZ, -TZ)],                      # z <= TZ
+                base + [(Z, TZ), out_x],                 # z >= TZ, 親指より腕側
+                base + [(Z, TZ), in_x, above(TY)],       # z >= TZ, 親指の上
+            ]
+            regions[side + "Hand"] = regions[side + "Hand"] + [base + [(Z, TZ), in_x, below(TY)]]
     parts = {name: extract(r) for name, r in regions.items()}
 
     # ---------- 前掛け(太ももと同じ高さの布)を腰へ移す ----------
