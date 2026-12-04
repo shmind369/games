@@ -3185,7 +3185,7 @@ scene
 ## 手の形の自動生成（シェイプキー未内蔵モデル向け）
 
 `HandGrip` シェイプキーを持たない人型GLB（ボクサー、box_usa、china、doll、anime_girl 等）を読み込むと、
-`main.js` の `ensureHandMorphs()` が実行時に `HandRelax`（70°）/`HandGrip`（245°）を自動生成します。
+`main.js` の `ensureHandMorphs()` が実行時に `HandRelax`（70°）/`HandGrip`（340°）を自動生成します。
 
 - 手ボーン（名前に "hand" を含み指ボーンでないもの）にウェイト>0.5で乗る頂点を収集
 - 手首→最遠頂点の重心を手の軸、断面PCAの最薄軸を手のひら法線として推定

@@ -1159,7 +1159,7 @@ function rebuildSkeletonAndUI(bonesList) {
 //   親指は不自然になることがある)
 // スキンメッシュの位置はbindMatrixでスケルトン空間へ移して計算し、差分をジオメトリ空間へ戻す
 // (相対モーフ: 位置と法線の差分。ボーンの現在のポーズには影響されない)
-const HAND_AUTO_SHAPES = { HandRelax: 70, HandGrip: 245 }; // 指全体の曲げ角度(度)
+const HAND_AUTO_SHAPES = { HandRelax: 70, HandGrip: 340 }; // 指全体の曲げ角度(度)
 const HAND_FINGER_WORDS = /finger|thumb|index|middle|ring|pinky|little|\d$/i;
 function ensureHandMorphs() {
   const meshes = allMeshes.filter((m) => m.isSkinnedMesh && m.skeleton && m.geometry && m.geometry.attributes.skinIndex && m.geometry.attributes.skinWeight);
