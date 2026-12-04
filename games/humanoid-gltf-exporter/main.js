@@ -573,6 +573,8 @@ function loadBoxerModel() {
         geometry.setAttribute("uv", new THREE.Float32BufferAttribute(data.uvs, 2));
         addWorldPart(geometry, boxerMat, b, skel);
       }
+      ensureHandMorphs();
+      refreshMorphUI();
     })
     .catch((err) => console.error("boxer_parts.json の読み込みに失敗しました", err));
 
@@ -680,6 +682,8 @@ function loadModelFromGLTFScene(gltfScene) {
   root.updateMatrixWorld(true);
 
   rebuildSkeletonAndUI(bones);
+  ensureHandMorphs(); // 手のシェイプキーを持たない人型には、手の形を自動で作る
+  refreshMorphUI();
   fitViewToCurrentModel();
 }
 
@@ -1141,6 +1145,149 @@ function rebuildSkeletonAndUI(bonesList) {
 // ボーン構成やポーズ(各ボーンの回転)には一切影響しない。
 // 値はキーフレームのmorphフィールド({[シェイプ名]: 0〜1})に記録し、
 // 再生時はキーフレーム間を線形補間する
+// ---------- 手の形のシェイプキーを自動で作る(人型なら何でも) ----------
+// モデルが手のシェイプキー(HandGrip・HandRelax)を持っていないときに、読み込んだ直後に
+// 手のボーン(名前に"hand"を含むもの。指のボーンがあればその子孫も含む)へ付いている頂点から、
+// 手の向きと指の付け根を推定してシェイプキーを作る。tools/tpose_rig.pyが事前に作る方式と同じ
+// 「指の付け根より先を、手のひら側へ円弧に沿って巻き込む」ベンド変形を、ブラウザ内で行う。
+// ・手の向き a: 手首(手のボーン)から、遠い側の頂点の重心へ向かう方向。腕を下ろした姿勢でも
+//   Tポーズでも同じように求まる
+// ・手のひらの法線 n: 手の厚み方向(断面の主成分分析で一番細い軸)。向きは「体の中心側・下」を
+//   向く側を手のひらとする(腕を下ろしていれば内側、Tポーズなら下)
+// ・指の付け根: 手首から指先までの長さの45%。指は1つの塊として曲がる(指ごとの動きは無い)
+// ・親指は別扱いせず、他の指と同じ曲げに含める(ミトン型の手でも破綻しにくいが、握りこぶしの
+//   親指は不自然になることがある)
+// スキンメッシュの位置はbindMatrixでスケルトン空間へ移して計算し、差分をジオメトリ空間へ戻す
+// (相対モーフ: 位置と法線の差分。ボーンの現在のポーズには影響されない)
+const HAND_AUTO_SHAPES = { HandRelax: 70, HandGrip: 245 }; // 指全体の曲げ角度(度)
+const HAND_FINGER_WORDS = /finger|thumb|index|middle|ring|pinky|little|\d$/i;
+function ensureHandMorphs() {
+  const meshes = allMeshes.filter((m) => m.isSkinnedMesh && m.skeleton && m.geometry && m.geometry.attributes.skinIndex && m.geometry.attributes.skinWeight);
+  if (meshes.length === 0 || allBones.length === 0) return 0;
+  if (meshes.some((m) => m.morphTargetDictionary && "HandGrip" in m.morphTargetDictionary)) return 0;
+  if (meshes.some((m) => m.geometry.morphAttributes && m.geometry.morphAttributes.position && m.geometry.morphAttributes.position.length > 0)) return 0; // 別のシェイプキーがあるモデルは触らない
+  const handBones = allBones.filter((b) => /hand/i.test(b.name) && !HAND_FINGER_WORDS.test(b.name) && !(b.parent && allBones.includes(b.parent) && /hand/i.test(b.parent.name)));
+  if (handBones.length === 0) return 0;
+
+  const sk = meshes[0].skeleton;
+  const bindPos = (bone) => {
+    const i = sk.bones.indexOf(bone);
+    if (i < 0) return null;
+    const e = new THREE.Matrix4().copy(sk.boneInverses[i]).invert().elements;
+    return new THREE.Vector3(e[12], e[13], e[14]); // スケルトン空間でのバインド位置
+  };
+  const positions = allBones.map(bindPos).filter(Boolean);
+  const cx = positions.reduce((a, v) => a + v.x, 0) / Math.max(1, positions.length);
+
+  // 手ごとの頂点集合(メッシュ・頂点番号・スケルトン空間の位置)
+  const hands = handBones.map((hb) => {
+    const set = new Set();
+    hb.traverse((o) => { if (o.isBone && allBones.includes(o)) set.add(o); });
+    return { bone: hb, set, items: [] };
+  });
+  const q = new THREE.Vector3();
+  for (const mesh of meshes) {
+    const g = mesh.geometry, pos = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+    const meshBoneSet = hands.map((h) => new Set(mesh.skeleton.bones.map((b, i) => (h.set.has(b) ? i : -1)).filter((i) => i >= 0)));
+    for (let i = 0; i < pos.count; i++) {
+      for (let h = 0; h < hands.length; h++) {
+        let w = 0;
+        for (let k = 0; k < 4; k++) if (meshBoneSet[h].has(si.getComponent(i, k))) w += sw.getComponent(i, k);
+        if (w > 0.5) {
+          q.fromBufferAttribute(pos, i).applyMatrix4(mesh.bindMatrix);
+          hands[h].items.push({ mesh, i, q: q.clone() });
+          break;
+        }
+      }
+    }
+  }
+
+  const perMesh = new Map(); // mesh -> { relax:{pos,nrm}, grip:{pos,nrm} }
+  let made = 0;
+  for (const hand of hands) {
+    const items = hand.items;
+    if (items.length < 20) continue;
+    const H = bindPos(hand.bone);
+    if (!H) continue;
+    // 手の向きa: 手首から遠い15%の頂点の重心の向き
+    const d = items.map((it) => it.q.distanceTo(H));
+    const order = d.map((v, i) => i).sort((x, y) => d[y] - d[x]);
+    const far = new THREE.Vector3();
+    const nFar = Math.max(3, Math.floor(items.length * 0.15));
+    for (let i = 0; i < nFar; i++) far.add(items[order[i]].q);
+    far.multiplyScalar(1 / nFar);
+    const a = far.sub(H).normalize();
+    // 手首からの距離sと、長さL
+    const sOf = (v) => v.clone().sub(H).dot(a);
+    const L = Math.max(...items.map((it) => sOf(it.q)));
+    if (!(L > 1e-4)) continue;
+    // 手の厚み方向n: 手首の輪(s<0.3L)を除いた頂点の、aに垂直な断面の主成分分析
+    const e1 = Math.abs(a.y) < 0.9 ? new THREE.Vector3(0, 1, 0).cross(a).normalize() : new THREE.Vector3(1, 0, 0).cross(a).normalize();
+    const e2 = a.clone().cross(e1);
+    let cxx = 0, cyy = 0, cxy = 0, mx = 0, my = 0, cnt = 0;
+    const sel = items.filter((it) => sOf(it.q) > 0.3 * L);
+    for (const it of sel) { const r = it.q.clone().sub(H); mx += r.dot(e1); my += r.dot(e2); cnt++; }
+    if (cnt < 10) continue;
+    mx /= cnt; my /= cnt;
+    for (const it of sel) { const r = it.q.clone().sub(H); const u = r.dot(e1) - mx, v = r.dot(e2) - my; cxx += u * u; cyy += v * v; cxy += u * v; }
+    const ang = 0.5 * Math.atan2(2 * cxy, cxx - cyy); // 主軸(幅)の角度。それに垂直な方向が厚み
+    const nAng = ang + Math.PI / 2;
+    const nAxis = e1.clone().multiplyScalar(Math.cos(nAng)).addScaledVector(e2, Math.sin(nAng)).normalize();
+    const sx = Math.sign(H.x - cx) || 1;
+    if (nAxis.dot(new THREE.Vector3(-sx, -1, 0)) < 0) nAxis.negate(); // 体の中心側・下を向く側が手のひら
+    const nrm = nAxis.clone().addScaledVector(a, -nAxis.dot(a)).normalize();
+    const wAxis = a.clone().cross(nrm).normalize();
+    const s0 = 0.45 * L, fingerLen = L - s0;
+    const hs = items.filter((it) => { const s = sOf(it.q); return s >= s0; }).map((it) => it.q.clone().sub(H).dot(nrm)).sort((x, y) => x - y);
+    const h0 = hs.length ? hs[Math.floor(hs.length / 2)] : 0; // 指の中心線の高さ
+
+    const tmp = new THREE.Vector3(), pNew = new THREE.Vector3(), nOld = new THREE.Vector3(), nNew = new THREE.Vector3();
+    for (const [name, deg] of Object.entries(HAND_AUTO_SHAPES)) {
+      const R = fingerLen / THREE.MathUtils.degToRad(deg);
+      for (const it of items) {
+        const r = it.q.clone().sub(H);
+        const s = r.dot(a);
+        if (s <= s0) continue;
+        const h = r.dot(nrm) - h0, wv = r.dot(wAxis);
+        const th = (s - s0) / R, rad = Math.max(R - h, 0.2 * R);
+        pNew.copy(H).addScaledVector(a, s0 + rad * Math.sin(th)).addScaledVector(nrm, h0 + R - rad * Math.cos(th)).addScaledVector(wAxis, wv);
+        const mesh = it.mesh, g = mesh.geometry, n = g.attributes.position.count;
+        let rec = perMesh.get(mesh);
+        if (!rec) { rec = {}; perMesh.set(mesh, rec); }
+        if (!rec[name]) rec[name] = { pos: new Float32Array(n * 3), nrm: new Float32Array(n * 3) };
+        tmp.copy(pNew).applyMatrix4(mesh.bindMatrixInverse).sub(new THREE.Vector3().fromBufferAttribute(g.attributes.position, it.i));
+        rec[name].pos[it.i * 3] = tmp.x; rec[name].pos[it.i * 3 + 1] = tmp.y; rec[name].pos[it.i * 3 + 2] = tmp.z;
+        // 法線: 円弧の接線方向の回転(a→n)に合わせて回す
+        if (g.attributes.normal) {
+          nOld.fromBufferAttribute(g.attributes.normal, it.i);
+          const ns = nOld.clone().transformDirection(mesh.bindMatrix);
+          const na = ns.dot(a), nn = ns.dot(nrm), nw = ns.dot(wAxis);
+          const c = Math.cos(th), sn = Math.sin(th);
+          nNew.set(0, 0, 0).addScaledVector(a, na * c - nn * sn).addScaledVector(nrm, na * sn + nn * c).addScaledVector(wAxis, nw);
+          nNew.transformDirection(mesh.bindMatrixInverse);
+          rec[name].nrm[it.i * 3] = nNew.x - nOld.x; rec[name].nrm[it.i * 3 + 1] = nNew.y - nOld.y; rec[name].nrm[it.i * 3 + 2] = nNew.z - nOld.z;
+        }
+      }
+    }
+    made++;
+  }
+  // メッシュへシェイプキーを取り付ける(HandRelax・HandGripの2つ。片方の手にしか頂点が無いメッシュも同じ数にそろえる)
+  for (const [mesh, rec] of perMesh) {
+    const g = mesh.geometry, n = g.attributes.position.count;
+    g.morphAttributes.position = []; g.morphAttributes.normal = [];
+    for (const name of Object.keys(HAND_AUTO_SHAPES)) {
+      const r = rec[name] || { pos: new Float32Array(n * 3), nrm: new Float32Array(n * 3) };
+      const pa = new THREE.BufferAttribute(r.pos, 3); pa.name = name;
+      const na = new THREE.BufferAttribute(r.nrm, 3); na.name = name;
+      g.morphAttributes.position.push(pa); g.morphAttributes.normal.push(na);
+    }
+    g.morphTargetsRelative = true;
+    mesh.updateMorphTargets();
+    if (mesh.material) mesh.material.needsUpdate = true;
+  }
+  return made;
+}
+
 const MORPH_LABELS = { HandGrip: "握る", HandRelax: "リラックス" };
 let morphNames = [];
 const morphBtn = document.getElementById("morphBtn");
@@ -2966,6 +3113,7 @@ window.__ground = {
   apply: () => applyGroundConstraint(),
 };
 window.__model = {
+  ensureHandMorphs,
   getBoneNames: () => allBones.map((b) => b.name),
   getBoneCount: () => allBones.length,
   isHingeBoneName: (name) => !!hingeAxisByBoneName[name],
