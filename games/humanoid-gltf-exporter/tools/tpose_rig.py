@@ -12,6 +12,7 @@
     python3 tools/tpose_rig.py box_usa path/to/box_usa.glb assets/box_usa_rigged.glb
     python3 tools/tpose_rig.py china path/to/china_rig.glb assets/china_rigged.glb
     python3 tools/tpose_rig.py anime_boy path/to/anime_boy_3d_model.glb assets/anime_boy_rigged.glb
+    python3 tools/tpose_rig.py anime_girl path/to/anime_girl_3d_model.glb assets/anime_girl_rigged.glb
 
 以前の前処理は、三角形を3頂点の多数決でパーツへ丸ごと割り当てていたうえ、
 切れ目の位置とボーンの回転中心(関節)が一致していなかったため、関節を曲げると
@@ -60,6 +61,18 @@ PRESETS = {
         # 離れた三角形は太ももではなく腰(Hips)に付ける。左右の脚の境界(x=0)で
         # 前掛けが縦に裂けて片側だけ脚と一緒に動くのを防ぐため
         SKIRT_RADIUS=0.13,
+        HEAD_ALL_X=True,
+        JOINT_TEXTURE_UV=True,
+    ),
+    # anime_girl: Tripo製・テクスチャ付き(髪のトゲ・腰布・ブーツ付き)。関節位置は
+    # ワイヤーフレームと断面の太さの変化から決めた。髪のトゲは肩幅より外まで出るので
+    # HEAD_ALL_Xで頭に付ける。股関節は広いズボンで断面が測りにくいためHIP_Xを指定する
+    "anime_girl": dict(
+        SHOULDER_X=0.20, ELBOW_X=0.40, WRIST_X=0.60,
+        HIP_Y=0.88, KNEE_Y=0.52, ANKLE_Y=0.20,
+        SPINE_Y=1.08, CHEST_Y=1.22, NECK_Y=1.38, HEAD_Y=1.42,
+        NECK_HALF_W=0.06, ARM_MIN_Y=1.20, HIPS_Y=1.00,
+        HIP_X=0.125,
         HEAD_ALL_X=True,
         JOINT_TEXTURE_UV=True,
     ),
