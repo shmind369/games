@@ -76,6 +76,7 @@ PRESETS = {
         COLOR=[204, 204, 204],
         # 手の形のシェイプキー(モーフターゲット)。値は左手(+X)・Tポーズ・正規化後の座標。
         # 手のひらは下向き(-Y)、指は+X方向、親指は+Z(前)側に出ている
+        UPPER_ARM_EXTEND=0.50,  # 上腕(肩〜肘)を元の長さの+50%に伸ばす(ユーザーの要望)
         HAND_MORPH=dict(
             KNUCKLE_X=0.615,    # 指の付け根(ここから先の頂点を曲げる)
             FINGER_Y=1.336,     # 指の中心線の高さ(曲げの基準)
@@ -214,6 +215,26 @@ def rig(src, c):
         mp = hand_morph_positions(P, c["HAND_MORPH"])
         morph_names = MORPH_NAMES = list(mp.keys())
         V = np.hstack([V] + [mp[k] for k in morph_names])
+    # ---------- 上腕を伸ばす(UPPER_ARM_EXTEND) ----------
+    # Tポーズの腕はX方向に伸びているので、肩(SHOULDER_X)〜肘(ELBOW_X)の間の頂点を
+    # X方向に引き伸ばし、肘より先(前腕・手)はその長さぶん外側へ平行移動する。
+    # 頭(耳など、HEAD_Yより上)は対象外。シェイプキーの列にも同じ変換を掛ける。
+    # 以降の切断位置(肘・手首)も伸ばしたぶんだけ外側へずらす
+    ext = c.get("UPPER_ARM_EXTEND", 0)
+    if ext:
+        SX0, EX0 = c["SHOULDER_X"], c["ELBOW_X"]
+        d = (EX0 - SX0) * ext
+        def stretch_x(Pcols):
+            ax = np.abs(Pcols[:, 0])
+            arm = (ax > SX0) & (Pcols[:, 1] < c["HEAD_Y"])
+            shift = d * np.clip((ax - SX0) / (EX0 - SX0), 0, 1)
+            Pcols[arm, 0] += np.sign(Pcols[arm, 0]) * shift[arm]
+        for o in [0] + [8 + 3 * k for k in range(len(morph_names))]:
+            cols = V[:, o:o + 3]
+            stretch_x(cols)
+            V[:, o:o + 3] = cols
+        P = V[:, :3].copy()
+        c = dict(c, ELBOW_X=EX0 + d, WRIST_X=c["WRIST_X"] + d)
     TRIS = [V[t] for t in I]
 
     # ---------- 断面から関節の中心を測る ----------

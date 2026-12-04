@@ -3053,3 +3053,11 @@ anime_boyには、指のボーンを使わずに手の形を変える**シェイ
 `index.html`をそのまま開くと、anime_boy(`assets/anime_boy_rigged.glb`)が最初から読み込まれる
 (`main.js`の`DEFAULT_MODEL`)。従来の内蔵ボクサーモデルは`index.html?model=boxer`、
 ドールは`index.html?model=doll`で開ける。
+
+#### 上腕の長さ(UPPER_ARM_EXTEND)
+
+anime_boyは元のモデルの上腕が短めだったため、`anime_boy`プリセットの`UPPER_ARM_EXTEND=0.50`で
+上腕(肩〜肘)を元の長さの+50%に伸ばしている。Tポーズの段階で、肩〜肘の間の頂点をX方向に
+引き伸ばし、肘より先(前腕・手)は伸ばした長さぶん外側へ平行移動する(シェイプキーにも同じ
+変換を掛ける)。肘・手首の切断位置もそのぶん外側へずらすので、関節の位置はずれない。
+長さを変えたいときはこの値を変えて`tpose_rig.py anime_boy ...`を実行し直す。
