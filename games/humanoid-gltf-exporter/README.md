@@ -3047,3 +3047,9 @@ anime_boyには、指のボーンを使わずに手の形を変える**シェイ
 - キーフレーム: 「+◆」でポーズと一緒にシェイプの値(`morph: {名前: 0〜1}`)も記録し、
   再生時はキーフレーム間を線形補間する。モーションJSONの書き出し・読み込みにも含まれる
   (シェイプのないモデルに読み込んだ場合は無視される)
+
+### 初期表示のモデル
+
+`index.html`をそのまま開くと、anime_boy(`assets/anime_boy_rigged.glb`)が最初から読み込まれる
+(`main.js`の`DEFAULT_MODEL`)。従来の内蔵ボクサーモデルは`index.html?model=boxer`、
+ドールは`index.html?model=doll`で開ける。
