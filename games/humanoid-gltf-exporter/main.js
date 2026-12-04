@@ -1159,7 +1159,9 @@ function rebuildSkeletonAndUI(bonesList) {
 //   親指は不自然になることがある)
 // スキンメッシュの位置はbindMatrixでスケルトン空間へ移して計算し、差分をジオメトリ空間へ戻す
 // (相対モーフ: 位置と法線の差分。ボーンの現在のポーズには影響されない)
-const HAND_AUTO_SHAPES = { HandRelax: 70, HandGrip: 245 }; // 指全体の曲げ角度(度)
+// 指の3関節(付け根・第2・第1)の曲げ角度(度)。指の長さを0.45:0.32:0.23の3節に分けて順に曲げる
+const HAND_AUTO_SHAPES = { HandRelax: [25, 30, 15], HandGrip: [90, 105, 70] };
+const HAND_PHALANX = [0.45, 0.32, 0.23];
 const HAND_FINGER_WORDS = /finger|thumb|index|middle|ring|pinky|little|\d$/i;
 function ensureHandMorphs() {
   const meshes = allMeshes.filter((m) => m.isSkinnedMesh && m.skeleton && m.geometry && m.geometry.attributes.skinIndex && m.geometry.attributes.skinWeight);
@@ -1242,15 +1244,35 @@ function ensureHandMorphs() {
     const h0 = hs.length ? hs[Math.floor(hs.length / 2)] : 0; // 指の中心線の高さ
 
     const tmp = new THREE.Vector3(), pNew = new THREE.Vector3(), nOld = new THREE.Vector3(), nNew = new THREE.Vector3();
-    for (const [name, deg] of Object.entries(HAND_AUTO_SHAPES)) {
-      const R = fingerLen / THREE.MathUtils.degToRad(deg);
+    for (const [name, degs] of Object.entries(HAND_AUTO_SHAPES)) {
+      // 指の中心線を関節ごとに曲げる。角度は関節の前後(blend幅)でなめらかに増やし、中心線を数値積分して位置を求める
+      const joints = [], seg = [0];
+      let acc = 0;
+      for (let k = 0; k < 3; k++) { joints.push(acc * fingerLen); acc += HAND_PHALANX[k]; }
+      const blend = 0.07 * fingerLen;
+      const thetaAt = (u) => {
+        let t = 0;
+        for (let k = 0; k < 3; k++) t += THREE.MathUtils.degToRad(degs[k]) * THREE.MathUtils.clamp((u - joints[k] + blend) / (2 * blend), 0, 1);
+        return t;
+      };
+      const STEPS = 200, du = fingerLen * 1.05 / STEPS;
+      const cu = [0], cv = [0], ct = [thetaAt(0)];
+      for (let k = 1; k <= STEPS; k++) {
+        const tm = thetaAt((k - 0.5) * du);
+        cu.push(cu[k - 1] + Math.cos(tm) * du); cv.push(cv[k - 1] + Math.sin(tm) * du); ct.push(thetaAt(k * du));
+      }
       for (const it of items) {
         const r = it.q.clone().sub(H);
         const s = r.dot(a);
         if (s <= s0) continue;
         const h = r.dot(nrm) - h0, wv = r.dot(wAxis);
-        const th = (s - s0) / R, rad = Math.max(R - h, 0.2 * R);
-        pNew.copy(H).addScaledVector(a, s0 + rad * Math.sin(th)).addScaledVector(nrm, h0 + R - rad * Math.cos(th)).addScaledVector(wAxis, wv);
+        const u = Math.min(s - s0, fingerLen * 1.05), fk = u / du, k0 = Math.min(STEPS - 1, Math.floor(fk)), f = fk - k0;
+        const Cu = cu[k0] + (cu[k0 + 1] - cu[k0]) * f, Cv = cv[k0] + (cv[k0 + 1] - cv[k0]) * f;
+        const th = ct[k0] + (ct[k0 + 1] - ct[k0]) * f;
+        const extra = (s - s0) - u; // 想定より先にある頂点はそのまま延長
+        const ca = Math.cos(th), sa = Math.sin(th);
+        const pu = Cu + extra * ca - h * sa, pv = Cv + extra * sa + h * ca;
+        pNew.copy(H).addScaledVector(a, s0 + pu).addScaledVector(nrm, h0 + pv).addScaledVector(wAxis, wv);
         const mesh = it.mesh, g = mesh.geometry, n = g.attributes.position.count;
         let rec = perMesh.get(mesh);
         if (!rec) { rec = {}; perMesh.set(mesh, rec); }
