@@ -1023,7 +1023,82 @@ function rebuildSkeletonAndUI(bonesList) {
   recomputeHingeAndSideAxis(allBones);
   rebuildBoneDisplay();
   setSelectedBone(null);
+  refreshMorphUI();
 }
+
+// ---------- 手の形(シェイプキー / モーフターゲット) ----------
+// モデルのメッシュが持つシェイプキー(GLBのmesh.extras.targetNames)を
+// スライダーで0〜1に混ぜる。指のボーンは使わず、あらかじめ作った
+// 「握った手」「リラックスした手」の形へ頂点を変形するだけなので、
+// ボーン構成やポーズ(各ボーンの回転)には一切影響しない。
+// 値はキーフレームのmorphフィールド({[シェイプ名]: 0〜1})に記録し、
+// 再生時はキーフレーム間を線形補間する
+const MORPH_LABELS = { HandGrip: "握る", HandRelax: "リラックス" };
+let morphNames = [];
+const morphBtn = document.getElementById("morphBtn");
+const morphWrap = document.getElementById("morphWrap");
+const morphPanel = document.getElementById("morphPanel");
+const morphSlidersEl = document.getElementById("morphSliders");
+const morphInputs = {};
+
+function morphMeshes() {
+  return allMeshes.filter((m) => m.morphTargetDictionary && m.morphTargetInfluences);
+}
+function getMorphWeights() {
+  const w = {};
+  for (const name of morphNames) {
+    const m = morphMeshes().find((mm) => name in mm.morphTargetDictionary);
+    w[name] = m ? m.morphTargetInfluences[m.morphTargetDictionary[name]] : 0;
+  }
+  return w;
+}
+function setMorphWeights(w) {
+  for (const m of morphMeshes()) {
+    for (const [name, v] of Object.entries(w)) {
+      const i = m.morphTargetDictionary[name];
+      if (i !== undefined) m.morphTargetInfluences[i] = v;
+    }
+  }
+  syncMorphSliders();
+}
+function syncMorphSliders() {
+  const w = getMorphWeights();
+  for (const name of morphNames) {
+    const inp = morphInputs[name];
+    if (!inp) continue;
+    inp.range.value = String(Math.round(w[name] * 100));
+    inp.out.textContent = `${Math.round(w[name] * 100)}%`;
+  }
+}
+function setMorphPanelOpen(open) {
+  morphPanel.hidden = !open;
+  morphBtn.setAttribute("aria-pressed", String(open));
+}
+function refreshMorphUI() {
+  const names = new Set();
+  for (const m of morphMeshes()) for (const n of Object.keys(m.morphTargetDictionary)) names.add(n);
+  morphNames = Array.from(names);
+  morphWrap.hidden = morphNames.length === 0;
+  if (morphNames.length === 0) setMorphPanelOpen(false);
+  morphSlidersEl.innerHTML = "";
+  for (const k of Object.keys(morphInputs)) delete morphInputs[k];
+  for (const name of morphNames) {
+    const row = document.createElement("div");
+    row.className = "mpRow";
+    const id = `morph_${name}`;
+    row.innerHTML = `<label for="${id}"></label><input type="range" id="${id}" min="0" max="100" step="1" value="0"><output></output>`;
+    row.querySelector("label").textContent = MORPH_LABELS[name] || name;
+    const range = row.querySelector("input"), out = row.querySelector("output");
+    range.addEventListener("input", () => setMorphWeights({ [name]: Number(range.value) / 100 }));
+    morphInputs[name] = { range, out };
+    morphSlidersEl.appendChild(row);
+  }
+  syncMorphSliders();
+}
+morphBtn.addEventListener("click", () => setMorphPanelOpen(morphPanel.hidden));
+document.getElementById("morphResetBtn").addEventListener("click", () => {
+  setMorphWeights(Object.fromEntries(morphNames.map((n) => [n, 0])));
+});
 
 const raycaster = new THREE.Raycaster();
 // レイキャスト対象の絞り込みは、常にactiveGizmoRings(viewKey)で明示的な
@@ -1461,6 +1536,7 @@ function applyPoseObject(pose) {
 // ものも含む)を引き続き正しく扱える
 function addKeyframeAt(time) {
   const entry = { time, pose: snapshotPose(), modelPosition: modelTransform.position.toArray() };
+  if (morphNames.length > 0) entry.morph = getMorphWeights(); // 手の形(シェイプキー)も一緒に記録
   const existingIdx = poseKeyframes.findIndex((k) => Math.abs(k.time - time) < 1e-6);
   if (existingIdx >= 0) poseKeyframes[existingIdx] = entry;
   else {
@@ -1521,10 +1597,25 @@ function applyModelTransformAtTime(time) {
 
 // 1. ModelRoot(modelTransform)のTransformを適用 → 2. 各ボーンのPOSEを適用
 // → 3. レンダリング、という順序を踏襲する(呼び出し元のrender()が3を行う)
+// 手の形(シェイプキー)。morphを持つキーフレームが無ければ、スライダーの値のまま触らない
+function applyMorphAtTime(time) {
+  if (morphNames.length === 0) return;
+  const track = poseKeyframes.filter((k) => k.morph);
+  const b = findBoundingKeyframes(track, time);
+  if (!b) return;
+  const w = {};
+  for (const name of morphNames) {
+    const v0 = b.k0.morph[name] ?? 0, v1 = b.k1.morph[name] ?? 0;
+    w[name] = v0 + (v1 - v0) * b.alpha;
+  }
+  setMorphWeights(w);
+}
+
 function applyPoseAtTime(time) {
   if (poseKeyframes.length === 0) return;
   applyModelTransformAtTime(time);
   applyBonePoseAtTime(time);
+  applyMorphAtTime(time);
 }
 
 // ---------- タイムラインUI(30FPS基準のフレーム表示・目盛) ----------
@@ -2167,14 +2258,14 @@ function currentAnimationData(name) {
     name,
     fps: FPS,
     totalFrames: TOTAL_FRAMES,
-    keyframes: poseKeyframes.map((k) => ({ time: k.time, pose: k.pose, modelPosition: k.modelPosition || null })),
+    keyframes: poseKeyframes.map((k) => ({ time: k.time, pose: k.pose, modelPosition: k.modelPosition || null, ...(k.morph ? { morph: k.morph } : {}) })),
   };
 }
 
 function loadAnimationData(anim) {
   const maxTime = TOTAL_FRAMES / FPS;
   poseKeyframes = (anim.keyframes || [])
-    .map((k) => ({ time: Math.max(0, Math.min(maxTime, k.time)), pose: k.pose || null, modelPosition: k.modelPosition || null }))
+    .map((k) => ({ time: Math.max(0, Math.min(maxTime, k.time)), pose: k.pose || null, modelPosition: k.modelPosition || null, ...(k.morph ? { morph: k.morph } : {}) }))
     .sort((a, b) => a.time - b.time);
   setCurrentTime(0);
   modelTransform.position.set(0, 0, 0);
@@ -2216,7 +2307,7 @@ function animationToExportJSON(anim) {
     totalFrames: anim.totalFrames,
     durationSeconds: anim.totalFrames / anim.fps,
     boneNames: allBones.map((b) => b.name),
-    keyframes: anim.keyframes.map((k) => ({ frame: Math.round(k.time * anim.fps), time: k.time, pose: k.pose, modelPosition: k.modelPosition || null })),
+    keyframes: anim.keyframes.map((k) => ({ frame: Math.round(k.time * anim.fps), time: k.time, pose: k.pose, modelPosition: k.modelPosition || null, ...(k.morph ? { morph: k.morph } : {}) })),
   };
 }
 
@@ -2233,7 +2324,7 @@ function downloadJSON(obj, filename) {
 }
 
 function importAnimationJSON(json) {
-  loadAnimationData({ keyframes: (json.keyframes || []).map((k) => ({ time: k.time ?? k.frame / (json.fps || FPS), pose: k.pose || null, modelPosition: k.modelPosition || null })) });
+  loadAnimationData({ keyframes: (json.keyframes || []).map((k) => ({ time: k.time ?? k.frame / (json.fps || FPS), pose: k.pose || null, modelPosition: k.modelPosition || null, ...(k.morph ? { morph: k.morph } : {}) })) });
   if (json.name) {
     saveCurrentAsAnimation(json.name);
     animNameInputEl.value = json.name;
@@ -2451,7 +2542,7 @@ for (const animName of BUILTIN_ANIMATIONS) {
         name: json.name || animName,
         fps,
         totalFrames: json.totalFrames || TOTAL_FRAMES,
-        keyframes: (json.keyframes || []).map((k) => ({ time: k.time ?? k.frame / fps, pose: k.pose || null, modelPosition: k.modelPosition || null })),
+        keyframes: (json.keyframes || []).map((k) => ({ time: k.time ?? k.frame / fps, pose: k.pose || null, modelPosition: k.modelPosition || null, ...(k.morph ? { morph: k.morph } : {}) })),
       };
       if (!animations.some((a) => a.name === anim.name)) animations.push(anim);
       // 読み込みの完了順に関わらず、一覧は BUILTIN_ANIMATIONS の順に並べる
