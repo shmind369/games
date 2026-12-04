@@ -955,6 +955,13 @@ const boneSelectEl = document.getElementById("boneSelect");
 const selectedBoneLabelEl = document.getElementById("selectedBoneLabel");
 
 function setSelectedBone(b) {
+  // IK MODEの手足の上腕・前腕(太もも・すね)はリングで直接回さず、IKターゲットを選ぶ
+  const ikLimb = b ? ikLimbOfBone(b) : null;
+  if (ikLimb && isIK(ikLimb)) {
+    ikSelected = { limb: ikLimb, kind: "target" };
+    statusEl.textContent = `${IK_LIMBS[ikLimb].label}はIK MODEです。オレンジのターゲットをドラッグしてください`;
+    b = null;
+  } else if (b) ikSelected = null;
   selectedBone = b;
   boneSelectEl.value = b ? b.name : "";
   selectedBoneLabelEl.textContent = b ? b.name : "なし";
@@ -1136,6 +1143,380 @@ function rebuildSkeletonAndUI(bonesList) {
   rebuildBoneDisplay();
   setSelectedBone(null);
   refreshMorphUI();
+  if (typeof ikOnModelChanged === "function") ikOnModelChanged();
+}
+
+// ---------- IK / FK 切り替え(腕・脚の2ボーンIK) ----------
+// 既存のボーン階層・回転方式(各ボーンのローカルquaternion)はそのまま使い、IKは
+// 「ターゲット位置から2本のボーンの回転を計算して、ボーンのquaternionへ書き込む」処理として
+// FKの直接操作(ギズモのリング)とは別に実装する。
+// ・ターゲット・ポール(肘/膝の向き)・手首/足首の向きは、root(モデル)のローカル座標で持つ
+//   (モデル全体の移動やGround Constraintの補正に一緒について動く。Hipsなどの回転には動かない)
+// ・FK→IK: 今のポーズから手首/足首の位置・向きと肘/膝の曲がる向きを読み取ってターゲットを置く(ポーズは変えない)
+// ・IK→FK: IKの計算結果は常にボーンのquaternionへ書き込まれているので、そのままFKの値になる
+// ・キーフレームには従来のpose(全ボーンの回転)に加えて、IKの手足のターゲット(ik)も保存する
+const IK_LIMBS = {
+  LeftArm: { label: "左腕", sub: "肩→肘→手首", bones: ["LeftUpperArm", "LeftForearm", "LeftHand"], pole0: [0, 0, -1], flex: -1 },
+  RightArm: { label: "右腕", sub: "肩→肘→手首", bones: ["RightUpperArm", "RightForearm", "RightHand"], pole0: [0, 0, -1], flex: -1 },
+  LeftLeg: { label: "左脚", sub: "股関節→膝→足首", bones: ["LeftUpperLeg", "LeftLowerLeg", "LeftFoot"], pole0: [0, 0, 1], flex: 1 },
+  RightLeg: { label: "右脚", sub: "股関節→膝→足首", bones: ["RightUpperLeg", "RightLowerLeg", "RightFoot"], pole0: [0, 0, 1], flex: 1 },
+};
+// flex: 肘・膝が自然に曲がる向き(ヒンジ軸まわりの回転の符号)。このアプリでは前腕は-X、すねは+Xに回すと自然に曲がる
+const IK_NAMES = Object.keys(IK_LIMBS);
+// ヒンジ(肘・膝)の今の曲げ角(ヒンジ軸まわり、ラジアン)
+function ikHingeAngle(B, axisLocal) {
+  const q = B.quaternion;
+  return 2 * Math.atan2(q.x * axisLocal.x + q.y * axisLocal.y + q.z * axisLocal.z, q.w);
+}
+const ikState = {}; // limb -> { mode:"FK"|"IK", target:Vector3, rot:Quaternion, pole:Vector3 }
+for (const n of IK_NAMES) ikState[n] = { mode: "FK", target: new THREE.Vector3(), rot: new THREE.Quaternion(), pole: new THREE.Vector3(...IK_LIMBS[n].pole0) };
+let ikSelected = null; // { limb, kind:"target"|"pole" }
+let ikDrag = null;
+
+function ikChain(limb) {
+  const bs = IK_LIMBS[limb].bones.map((n) => boneNameToBone[n]);
+  if (bs.some((b) => !b) || bs[1].parent !== bs[0] || bs[2].parent !== bs[1]) return null;
+  return bs;
+}
+function ikAvailable(limb) { return !!ikChain(limb); }
+function isIK(limb) { return ikState[limb].mode === "IK" && ikAvailable(limb); }
+function ikLimbOfBone(b) { // 上腕・前腕(太もも・すね)なら、その手足の名前
+  if (!b) return null;
+  for (const n of IK_NAMES) if (IK_LIMBS[n].bones.slice(0, 2).includes(b.name)) return n;
+  return null;
+}
+function ikLimbOfEndBone(b) {
+  if (!b) return null;
+  for (const n of IK_NAMES) if (IK_LIMBS[n].bones[2] === b.name) return n;
+  return null;
+}
+const _ikQ = new THREE.Quaternion(), _ikQ2 = new THREE.Quaternion();
+function rootWorldQuat(out) { return root.getWorldQuaternion(out); }
+
+// 今のポーズからターゲット・向き・ポールを読み取る(FK→IK、およびポーズを外から変えたとき)
+function ikSyncFromPose(limb) {
+  const ch = ikChain(limb);
+  if (!ch) return;
+  scene.updateMatrixWorld(true);
+  const [A, B, C] = ch, st = ikState[limb];
+  const pa = A.getWorldPosition(new THREE.Vector3()), pb = B.getWorldPosition(new THREE.Vector3()), pc = C.getWorldPosition(new THREE.Vector3());
+  st.target.copy(root.worldToLocal(pc.clone()));
+  const rq = rootWorldQuat(new THREE.Quaternion());
+  st.rot.copy(rq.clone().invert().multiply(C.getWorldQuaternion(new THREE.Quaternion())));
+  // ポール: 肘/膝が、肩→手首(股関節→足首)の線からどちらへ出ているか。ほぼまっすぐなら既定の向き(肘は後ろ・膝は前)
+  const d = pc.clone().sub(pa).normalize();
+  const u = pb.clone().sub(pa);
+  u.addScaledVector(d, -u.dot(d));
+  // (約10°以上曲がっているときだけ今の曲がる向きを使う。ほぼまっすぐなときは、わずかな逆向きの曲がりで
+  //  肘・膝が反対へ折れないよう、既定の向きを使う)
+  const hinge = hingeAxisByBoneName[B.name];
+  const flexed = !hinge || ikHingeAngle(B, hinge.axis) * IK_LIMBS[limb].flex > THREE.MathUtils.degToRad(10);
+  if (flexed && u.length() > 0.17 * pb.distanceTo(pa)) st.pole.copy(u.normalize().applyQuaternion(rq.clone().invert()));
+  else st.pole.set(...IK_LIMBS[limb].pole0);
+}
+function ikSyncAllFromPose() { for (const n of IK_NAMES) if (isIK(n)) ikSyncFromPose(n); }
+
+// 2ボーンIK: 1本目(上腕/太もも)を回して肘/膝を目標の位置へ、2本目(前腕/すね)はヒンジ軸まわりだけに回す。
+// 手首・足首のボーンが曲げる平面から少しずれているモデルでも誤差が残らないよう、数回くり返して収束させる
+function ikSolve(limb) {
+  for (let it = 0; it < 30; it++) if (ikSolveOnce(limb) < 1e-5) break;
+}
+function ikSolveOnce(limb) {
+  const ch = ikChain(limb);
+  if (!ch) return 0;
+  const [A, B, C] = ch, st = ikState[limb];
+  A.parent.updateWorldMatrix(true, false);
+  A.updateWorldMatrix(false, true);
+  const pa = A.getWorldPosition(new THREE.Vector3()), pb = B.getWorldPosition(new THREE.Vector3()), pc = C.getWorldPosition(new THREE.Vector3());
+  const l1 = pb.distanceTo(pa), l2 = pc.distanceTo(pb);
+  if (l1 < 1e-6 || l2 < 1e-6) return 0;
+  const rq = rootWorldQuat(new THREE.Quaternion());
+  const T = root.localToWorld(st.target.clone());
+  const toT = T.clone().sub(pa);
+  let dist = toT.length();
+  const dir = dist > 1e-8 ? toT.divideScalar(dist) : pc.clone().sub(pa).normalize();
+  // 届かない位置は、届く範囲のいちばん近い位置へ制限する
+  dist = THREE.MathUtils.clamp(dist, Math.abs(l1 - l2) * 1.001 + 1e-6, (l1 + l2) * 0.9999);
+  const Tc = pa.clone().addScaledVector(dir, dist);
+  const poleW = st.pole.clone().applyQuaternion(rq);
+  const u = poleW.addScaledVector(dir, -poleW.dot(dir));
+  if (u.lengthSq() < 1e-10) { u.copy(pb).sub(pa).addScaledVector(dir, -pb.clone().sub(pa).dot(dir)); }
+  if (u.lengthSq() < 1e-10) u.set(0, 0, 1).addScaledVector(dir, -dir.z);
+  u.normalize();
+  const cosA = THREE.MathUtils.clamp((l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist), -1, 1);
+  const mid = pa.clone().addScaledVector(dir, l1 * cosA).addScaledVector(u, l1 * Math.sqrt(1 - cosA * cosA));
+
+  // 1本目: 骨の向きを肘/膝の目標へ、肘/膝のヒンジ軸を曲げる平面の法線へそろえる回転
+  const hinge = hingeAxisByBoneName[B.name];
+  const v1 = pb.clone().sub(pa).normalize(), v1n = mid.clone().sub(pa).normalize();
+  let n2 = v1n.clone().cross(Tc.clone().sub(mid));
+  if (n2.lengthSq() < 1e-12) n2 = v1n.clone().cross(u);
+  n2.normalize();
+  let R;
+  const h = hinge ? hinge.axis.clone().applyQuaternion(B.getWorldQuaternion(new THREE.Quaternion())) : null;
+  const hp = h ? h.addScaledVector(v1, -h.dot(v1)) : null;
+  if (hp && hp.lengthSq() > 1e-8) {
+    hp.normalize();
+    if (hp.dot(n2) < 0) n2.negate(); // ねじれが最小になる向き(反転を防ぐ)
+    const F0 = new THREE.Matrix4().makeBasis(v1, hp, v1.clone().cross(hp));
+    const F1 = new THREE.Matrix4().makeBasis(v1n, n2, v1n.clone().cross(n2));
+    R = new THREE.Quaternion().setFromRotationMatrix(F1).multiply(new THREE.Quaternion().setFromRotationMatrix(F0).invert());
+  } else {
+    R = new THREE.Quaternion().setFromUnitVectors(v1, v1n);
+  }
+  const parentA = A.parent.getWorldQuaternion(new THREE.Quaternion());
+  const aWorld = R.multiply(A.getWorldQuaternion(new THREE.Quaternion()));
+  A.quaternion.copy(parentA.clone().invert().multiply(aWorld));
+  A.updateWorldMatrix(false, true);
+
+  // 2本目: ヒンジ軸まわりだけに回して手首/足首を目標へ
+  const pb2 = B.getWorldPosition(new THREE.Vector3()), pc2 = C.getWorldPosition(new THREE.Vector3());
+  const bq = B.getWorldQuaternion(new THREE.Quaternion());
+  const axisLocal = hinge ? hinge.axis.clone() : n2.clone().applyQuaternion(bq.clone().invert()).normalize();
+  const axisW = axisLocal.clone().applyQuaternion(bq).normalize();
+  const c = pc2.clone().sub(pb2), e = Tc.clone().sub(pb2);
+  c.addScaledVector(axisW, -c.dot(axisW)); e.addScaledVector(axisW, -e.dot(axisW));
+  if (c.lengthSq() > 1e-12 && e.lengthSq() > 1e-12) {
+    let ang = Math.atan2(c.clone().cross(e).dot(axisW), c.dot(e));
+    // 肩(股関節)から手首(足首)までの距離がちょうど目標までの距離になるヒンジ角を解析的に求め、
+    // 上の角度に近いほうの解を使う(手首・足首が曲げる平面から少しずれていても距離が合う)
+    const w = pb2.clone().sub(pa), c0 = pc2.clone().sub(pb2);
+    const cPar = axisW.clone().multiplyScalar(c0.dot(axisW)), cPerp = c0.clone().sub(cPar);
+    const ka = 2 * w.dot(cPerp), kb = 2 * w.dot(axisW.clone().cross(cPerp));
+    const kr = dist * dist - w.lengthSq() - c0.lengthSq() - 2 * w.dot(cPar);
+    const amp = Math.hypot(ka, kb);
+    if (amp > 1e-12) {
+      const base = Math.atan2(kb, ka), dl = Math.acos(THREE.MathUtils.clamp(kr / amp, -1, 1));
+      const wrap = (x) => Math.atan2(Math.sin(x), Math.cos(x));
+      const c1 = wrap(base + dl), c2 = wrap(base - dl);
+      // 肘・膝が逆向き(反対側)に折れる解は選ばない。どちらも自然な向きなら近いほう
+      const cur = hinge ? ikHingeAngle(B, axisLocal) : 0, fx = IK_LIMBS[limb].flex;
+      const natural = (x) => !hinge || (cur + x) * fx >= -1e-3;
+      const n1 = natural(c1), n2b = natural(c2);
+      if (n1 !== n2b) ang = n1 ? c1 : c2;
+      else ang = Math.abs(wrap(c1 - ang)) <= Math.abs(wrap(c2 - ang)) ? c1 : c2;
+    }
+    B.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(axisLocal, ang));
+    B.updateWorldMatrix(false, true);
+  }
+  // 手首/足首: ターゲットの向き(root基準)を保つ
+  // 仕上げ: 1本目を最小の回転で回して、手首/足首を目標の方向へ合わせる
+  const pc3 = C.getWorldPosition(new THREE.Vector3());
+  const va = pc3.clone().sub(pa), vt = Tc.clone().sub(pa);
+  if (va.lengthSq() > 1e-12 && vt.lengthSq() > 1e-12) {
+    const Rf = new THREE.Quaternion().setFromUnitVectors(va.normalize(), vt.normalize());
+    const aW = Rf.multiply(A.getWorldQuaternion(new THREE.Quaternion()));
+    A.quaternion.copy(A.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(aW));
+    A.updateWorldMatrix(false, true);
+  }
+  const want = rq.clone().multiply(st.rot);
+  C.quaternion.copy(B.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(want));
+  C.updateWorldMatrix(false, true);
+  return C.getWorldPosition(new THREE.Vector3()).distanceTo(Tc);
+}
+
+// 毎フレーム: IKの手足を解く(ずれていなければ何もしない。Hipsや胸を回しても手足の先が止まる)
+function ikUpdate() {
+  let any = false;
+  for (const n of IK_NAMES) {
+    if (!isIK(n)) continue;
+    any = true;
+    const [, , C] = ikChain(n);
+    // IK中に手首/足首をリングで回しているときは、その向きをターゲットの向きとして取り込む
+    if (activeRingDrag && selectedBone === C) {
+      scene.updateMatrixWorld(true);
+      ikState[n].rot.copy(rootWorldQuat(_ikQ).invert().multiply(C.getWorldQuaternion(_ikQ2)));
+      continue;
+    }
+    scene.updateMatrixWorld(true);
+    const pc = C.getWorldPosition(new THREE.Vector3());
+    const T = root.localToWorld(ikState[n].target.clone());
+    const want = rootWorldQuat(_ikQ).multiply(ikState[n].rot);
+    const cq = C.getWorldQuaternion(_ikQ2);
+    if (pc.distanceTo(T) > 1e-5 || 1 - Math.abs(cq.dot(want)) > 1e-7) ikSolve(n);
+  }
+  return any;
+}
+
+// ---------- IKターゲット・ポールの表示とドラッグ ----------
+const ikHandleGroup = new THREE.Group();
+ikHandleGroup.renderOrder = 998;
+scene.add(ikHandleGroup);
+const IK_TARGET_COLOR = 0xff9a2e, IK_POLE_COLOR = 0xc77dff, IK_SEL_COLOR = 0xffe14d;
+const ikHandles = {}; // limb -> { target, pole, line, hitT, hitP }
+function ikMakeMat(color) { return new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }); }
+for (const n of IK_NAMES) {
+  const target = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.07), ikMakeMat(IK_TARGET_COLOR));
+  const tEdges = new THREE.LineSegments(new THREE.EdgesGeometry(target.geometry), new THREE.LineBasicMaterial({ color: 0x3a1c00, depthTest: false }));
+  target.add(tEdges);
+  const pole = new THREE.Mesh(new THREE.SphereGeometry(0.03, 14, 10), ikMakeMat(IK_POLE_COLOR));
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineDashedMaterial({ color: IK_POLE_COLOR, dashSize: 0.02, gapSize: 0.015, depthTest: false, transparent: true, opacity: 0.8 }));
+  const hitT = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 6)); hitT.visible = false;
+  const hitP = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6)); hitP.visible = false;
+  hitT.userData.ik = { limb: n, kind: "target" }; hitP.userData.ik = { limb: n, kind: "pole" };
+  for (const o of [target, tEdges, pole, line]) o.renderOrder = 998;
+  ikHandleGroup.add(target, pole, line, hitT, hitP);
+  ikHandles[n] = { target, pole, line, hitT, hitP };
+}
+function ikPolePosition(limb, out) {
+  const [A, B, C] = ikChain(limb);
+  const pa = A.getWorldPosition(new THREE.Vector3()), pb = B.getWorldPosition(new THREE.Vector3()), pc = C.getWorldPosition(new THREE.Vector3());
+  const len = pa.distanceTo(pb) + pb.distanceTo(pc);
+  return out.copy(pb).addScaledVector(ikState[limb].pole.clone().applyQuaternion(rootWorldQuat(_ikQ)).normalize(), len * 0.45);
+}
+function ikUpdateHandles() {
+  for (const n of IK_NAMES) {
+    const h = ikHandles[n], on = isIK(n);
+    for (const o of [h.target, h.pole, h.line, h.hitT, h.hitP]) o.visible = false;
+    if (!on) continue;
+    h.target.visible = h.pole.visible = h.line.visible = true;
+    const T = root.localToWorld(ikState[n].target.clone());
+    h.target.position.copy(T); h.hitT.position.copy(T);
+    h.target.quaternion.copy(rootWorldQuat(_ikQ).multiply(ikState[n].rot));
+    const P = ikPolePosition(n, new THREE.Vector3());
+    h.pole.position.copy(P); h.hitP.position.copy(P);
+    const mid = ikChain(n)[1].getWorldPosition(new THREE.Vector3());
+    h.line.geometry.setFromPoints([mid, P]); h.line.computeLineDistances();
+    const selT = ikSelected && ikSelected.limb === n && ikSelected.kind === "target";
+    const selP = ikSelected && ikSelected.limb === n && ikSelected.kind === "pole";
+    h.target.material.color.setHex(selT ? IK_SEL_COLOR : IK_TARGET_COLOR); h.target.scale.setScalar(selT ? 1.25 : 1);
+    h.pole.material.color.setHex(selP ? IK_SEL_COLOR : IK_POLE_COLOR); h.pole.scale.setScalar(selP ? 1.3 : 1);
+  }
+}
+function ikPickHandle(clientX, clientY) {
+  const hits = IK_NAMES.filter(isIK).flatMap((n) => [ikHandles[n].hitT, ikHandles[n].hitP]);
+  if (hits.length === 0) return null;
+  setRaycasterFromClient(clientX, clientY, viewAt(clientX, clientY));
+  const res = raycaster.intersectObjects(hits, false);
+  if (res.length === 0) return null;
+  // レイにいちばん近いハンドル(重なっているとき、見えている中心を狙ったほうを選ぶ)
+  let best = null, bestD = Infinity;
+  for (const r of res) { const d = raycaster.ray.distanceToPoint(r.object.position); if (d < bestD) { bestD = d; best = r.object.userData.ik; } }
+  return best;
+}
+function ikChainPose(limb) { return ikChain(limb).map((b) => b.quaternion.toArray()); }
+function ikPointerDown(evt) {
+  const hit = ikPickHandle(evt.clientX, evt.clientY);
+  if (!hit) return false;
+  scene.updateMatrixWorld(true);
+  const h = ikHandles[hit.limb];
+  const startWorld = (hit.kind === "target" ? h.target : h.pole).position.clone();
+  const st = ikState[hit.limb];
+  ikDrag = {
+    ...hit, key: viewAt(evt.clientX, evt.clientY), startX: evt.clientX, startY: evt.clientY, startWorld, moved: false,
+    before: { target: st.target.toArray(), rot: st.rot.toArray(), pole: st.pole.toArray(), chain: ikChainPose(hit.limb) },
+  };
+  ikSelected = { limb: hit.limb, kind: hit.kind };
+  if (selectedBone) setSelectedBone(null);
+  controls.enabled = false;
+  statusEl.textContent = `${IK_LIMBS[hit.limb].label}の${hit.kind === "target" ? "IKターゲット" : "ポール(肘・膝の向き)"}をドラッグで移動`;
+  return true;
+}
+function ikPointerMove(evt) {
+  if (!ikDrag) return;
+  if (!ikDrag.moved && Math.hypot(evt.clientX - ikDrag.startX, evt.clientY - ikDrag.startY) < DRAG_THRESHOLD_PX) return;
+  ikDrag.moved = true;
+  const p = ikDrag.startWorld.clone().add(screenDeltaToWorld(ikDrag.key, evt.clientX - ikDrag.startX, evt.clientY - ikDrag.startY, ikDrag.startWorld));
+  const st = ikState[ikDrag.limb];
+  scene.updateMatrixWorld(true);
+  const [A, B, C] = ikChain(ikDrag.limb);
+  const pa = A.getWorldPosition(new THREE.Vector3());
+  if (ikDrag.kind === "target") {
+    // 届かない位置へは動かさない(届く範囲のいちばん近い位置に制限)
+    const l = pa.distanceTo(B.getWorldPosition(new THREE.Vector3())) + B.getWorldPosition(new THREE.Vector3()).distanceTo(C.getWorldPosition(new THREE.Vector3()));
+    const v = p.clone().sub(pa);
+    if (v.length() > l * 0.9999) p.copy(pa).addScaledVector(v.normalize(), l * 0.9999);
+    st.target.copy(root.worldToLocal(p));
+  } else {
+    const T = root.localToWorld(st.target.clone());
+    const d = T.sub(pa).normalize();
+    const u = p.sub(pa);
+    u.addScaledVector(d, -u.dot(d));
+    if (u.lengthSq() > 1e-10) st.pole.copy(u.normalize().applyQuaternion(rootWorldQuat(_ikQ).invert()));
+  }
+  ikSolve(ikDrag.limb);
+}
+function ikPointerUp() {
+  if (!ikDrag) return;
+  if (ikDrag.moved) pushUndo({ type: "ikDrag", limb: ikDrag.limb, before: ikDrag.before });
+  ikDrag = null;
+  controls.enabled = !selectedBone;
+}
+function ikSnapshot() {
+  const out = {};
+  for (const n of IK_NAMES) if (isIK(n)) out[n] = { target: ikState[n].target.toArray(), rot: ikState[n].rot.toArray(), pole: ikState[n].pole.toArray() };
+  return Object.keys(out).length ? out : null;
+}
+// タイムラインの時刻を適用した後: IKの手足は、IKターゲットのキーフレームがあればそれを補間、無ければ今のポーズに合わせる
+function ikApplyAtTime(time) {
+  for (const n of IK_NAMES) {
+    if (!isIK(n)) continue;
+    const track = poseKeyframes.filter((k) => k.ik && k.ik[n]);
+    const b = findBoundingKeyframes(track, time);
+    if (!b) { ikSyncFromPose(n); continue; }
+    const k0 = b.k0.ik[n], k1 = b.k1.ik[n], st = ikState[n];
+    st.target.fromArray(k0.target).lerp(new THREE.Vector3().fromArray(k1.target), b.alpha);
+    st.rot.fromArray(k0.rot).slerp(new THREE.Quaternion().fromArray(k1.rot), b.alpha);
+    st.pole.fromArray(k0.pole).lerp(new THREE.Vector3().fromArray(k1.pole), b.alpha);
+    if (st.pole.lengthSq() < 1e-10) st.pole.fromArray(k1.pole);
+    st.pole.normalize();
+    ikSolve(n);
+  }
+}
+function setIkMode(limb, mode) {
+  const st = ikState[limb];
+  if (st.mode === mode || !ikAvailable(limb)) return;
+  if (mode === "IK") ikSyncFromPose(limb); // FK→IK: 今の手首/足首の位置にターゲットを置くだけ(ポーズは変えない)
+  // IK→FK: ボーンの回転はIKの結果のまま。以後はリングで各関節を直接回す
+  st.mode = mode;
+  if (mode === "FK" && ikSelected && ikSelected.limb === limb) ikSelected = null;
+  if (mode === "IK" && selectedBone && ikLimbOfBone(selectedBone) === limb) setSelectedBone(null);
+  refreshIkUI();
+}
+function ikOnModelChanged() {
+  for (const n of IK_NAMES) ikState[n].mode = "FK";
+  ikSelected = null; ikDrag = null;
+  refreshIkUI();
+}
+const ikBtn = document.getElementById("ikBtn");
+const ikMenuEl = document.getElementById("ikMenu");
+const ikRowsEl = document.getElementById("ikRows");
+function refreshIkUI() {
+  if (!ikRowsEl) return;
+  const anyIK = IK_NAMES.some(isIK);
+  ikBtn.setAttribute("aria-pressed", anyIK ? "true" : "false");
+  ikBtn.querySelector("span").textContent = anyIK ? "IK" : "FK";
+  ikRowsEl.innerHTML = "";
+  for (const n of IK_NAMES) {
+    const row = document.createElement("div");
+    row.className = "setRow";
+    const avail = ikAvailable(n);
+    row.innerHTML = `<span>${IK_LIMBS[n].label}<small>${avail ? IK_LIMBS[n].sub : "このモデルには対応するボーンがありません"}</small></span>`;
+    const seg = document.createElement("div");
+    seg.className = "ikSeg";
+    for (const m of ["FK", "IK"]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = `${m} MODE`;
+      b.disabled = !avail;
+      b.classList.toggle("on", ikState[n].mode === m);
+      b.addEventListener("click", () => setIkMode(n, m));
+      seg.appendChild(b);
+    }
+    row.appendChild(seg);
+    ikRowsEl.appendChild(row);
+  }
+}
+if (ikBtn) {
+  ikBtn.addEventListener("click", () => {
+    ikMenuEl.classList.toggle("open");
+    if (ikMenuEl.classList.contains("open")) refreshIkUI();
+  });
+  document.addEventListener("pointerdown", (evt) => {
+    if (!ikMenuEl.classList.contains("open")) return;
+    if (ikMenuEl.contains(evt.target) || ikBtn.contains(evt.target)) return;
+    ikMenuEl.classList.remove("open");
+  }, true);
 }
 
 // ---------- 手の形(シェイプキー / モーフターゲット) ----------
@@ -1920,6 +2301,8 @@ function beginRingDrag(evt, ringHit, key) {
 function onPointerDownPose(evt) {
   activeRingDrag = null;
   modelDrag = null;
+  ikDrag = null;
+  if (ikPointerDown(evt)) { pointerDownInfo = null; return; } // IKターゲット・ポールを掴んだ
   pointerDownInfo = { x: evt.clientX, y: evt.clientY, hitBone: null };
 
   if (selectedBone) {
@@ -1943,6 +2326,7 @@ function onPointerDownPose(evt) {
 }
 
 function onPointerMovePose(evt) {
+  if (ikDrag) { ikPointerMove(evt); return; }
   if (modelDrag) {
     if (modelDrag.armed) {
       if (Math.hypot(evt.clientX - modelDrag.startClientX, evt.clientY - modelDrag.startClientY) < DRAG_THRESHOLD_PX) return;
@@ -1965,6 +2349,7 @@ function onPointerMovePose(evt) {
 }
 
 function onPointerUpPose(evt) {
+  if (ikDrag) { ikPointerUp(); return; }
   if (modelDrag) {
     const moved = !!modelDrag.moved;
     onPointerUpModel();
@@ -1993,6 +2378,7 @@ function onPointerUpPose(evt) {
     // タップ: ヒットしたボーンを選択(ヒットしなければ選択解除)
     setSelectedBone(pointerDownInfo.hitBone);
     if (!pointerDownInfo.hitBone) {
+      ikSelected = null;
       // 空白部分のタップ: 3Dカーソルをそのビューの平面上に配置する
       placeCursorAt(evt.clientX, evt.clientY, viewAt(evt.clientX, evt.clientY));
     }
@@ -2005,6 +2391,7 @@ canvas.addEventListener("pointerdown", onPointerDownPose);
 canvas.addEventListener("pointermove", onPointerMovePose);
 canvas.addEventListener("pointerup", onPointerUpPose);
 canvas.addEventListener("pointercancel", () => {
+  if (ikDrag) ikPointerUp();
   if (activeRingDrag) setRingHighlight(activeRingDrag.key, false);
   activeRingDrag = null;
   pointerDownInfo = null;
@@ -2049,6 +2436,8 @@ function applyPoseObject(pose) {
 function addKeyframeAt(time) {
   const entry = { time, pose: snapshotPose(), modelPosition: modelTransform.position.toArray() };
   if (morphNames.length > 0) entry.morph = getMorphWeights(); // 手の形(シェイプキー)も一緒に記録
+  const ik = ikSnapshot(); // IK MODEの手足は、IKターゲット(位置・向き・ポール)も一緒に記録(poseも従来どおり保存)
+  if (ik) entry.ik = ik;
   const existingIdx = poseKeyframes.findIndex((k) => Math.abs(k.time - time) < 1e-6);
   if (existingIdx >= 0) poseKeyframes[existingIdx] = entry;
   else {
@@ -2128,6 +2517,7 @@ function applyPoseAtTime(time) {
   applyModelTransformAtTime(time);
   applyBonePoseAtTime(time);
   applyMorphAtTime(time);
+  ikApplyAtTime(time);
 }
 
 // ---------- タイムラインUI(30FPS基準のフレーム表示・目盛) ----------
@@ -2398,10 +2788,10 @@ function clampSnapTime(targetTime) {
 // 移動を確定する。pose・modelPositionの両方をまとめて運ぶことで、
 // POSE/MOVEどちらか一方だけのキーフレームも、両方持つキーフレームも
 // 内容を失わずに移動できる
-function moveKeyframe(originalTime, targetTime, pose, modelPosition) {
+function moveKeyframe(originalTime, targetTime, pose, modelPosition, extra) {
   const snappedTime = clampSnapTime(targetTime);
   poseKeyframes = poseKeyframes.filter((k) => Math.abs(k.time - originalTime) > 1e-6);
-  const entry = { time: snappedTime, pose, modelPosition };
+  const entry = { time: snappedTime, pose, modelPosition, ...(extra || {}) }; // extra: 手の形(morph)・IKターゲット(ik)
   const existingIdx = poseKeyframes.findIndex((k) => Math.abs(k.time - snappedTime) < 1e-6);
   if (existingIdx >= 0) poseKeyframes[existingIdx] = entry;
   else {
@@ -2438,10 +2828,18 @@ function performUndo() {
     case "rotateBone": {
       const bone = boneNameToBone[entry.boneName];
       if (bone) bone.quaternion.fromArray(entry.beforeQuat);
+      ikSyncAllFromPose();
       break;
     }
     case "pastePose": {
       applyPoseObject(entry.beforePose);
+      ikSyncAllFromPose();
+      break;
+    }
+    case "ikDrag": {
+      const st = ikState[entry.limb], ch = ikChain(entry.limb);
+      st.target.fromArray(entry.before.target); st.rot.fromArray(entry.before.rot); st.pole.fromArray(entry.before.pole);
+      if (ch) ch.forEach((b, i) => b.quaternion.fromArray(entry.before.chain[i]));
       break;
     }
     case "keyframeAdd": {
@@ -2458,7 +2856,7 @@ function performUndo() {
     case "keyframeMove": {
       poseKeyframes = poseKeyframes.filter((k) => Math.abs(k.time - entry.targetTime) > 1e-6);
       if (entry.replaced) poseKeyframes.push(entry.replaced);
-      poseKeyframes.push({ time: entry.originalTime, pose: entry.originalPose, modelPosition: entry.originalModelPosition });
+      poseKeyframes.push({ time: entry.originalTime, pose: entry.originalPose, modelPosition: entry.originalModelPosition, ...(entry.originalExtra || {}) });
       poseKeyframes.sort((a, b) => a.time - b.time);
       selectedKeyframeTime = entry.originalTime;
       setCurrentTime(entry.originalTime);
@@ -2488,7 +2886,10 @@ function onTimelinePointerDown(evt) {
   timelineCanvas.setPointerCapture(evt.pointerId);
   const hitKf = findKeyframeNearClientX(evt.clientX);
   if (hitKf) {
-    keyframeDragState = { originalTime: hitKf.time, pose: hitKf.pose, modelPosition: hitKf.modelPosition, liveTime: hitKf.time };
+    const extra = {};
+    if (hitKf.morph) extra.morph = hitKf.morph;
+    if (hitKf.ik) extra.ik = hitKf.ik;
+    keyframeDragState = { originalTime: hitKf.time, pose: hitKf.pose, modelPosition: hitKf.modelPosition, extra, liveTime: hitKf.time };
     // 掴んだ時点でそのキーフレームを選択状態にする(タップのみでドラッグ
     // しなかった場合も、そのまま「選択してこのキーフレームを確認・削除
     // できる」状態になる)
@@ -2518,7 +2919,7 @@ function onTimelinePointerMove(evt) {
 }
 function onTimelinePointerUp() {
   if (keyframeDragState) {
-    const { originalTime, pose, modelPosition } = keyframeDragState;
+    const { originalTime, pose, modelPosition, extra } = keyframeDragState;
     const snappedTime = clampSnapTime(keyframeDragState.liveTime);
     // 移動先に別のキーフレームが既にある場合、そのキーフレームはmoveKeyframeに
     // よって置き換えられてしまうため、Undoで復元できるよう移動前に内容を控えておく
@@ -2526,9 +2927,9 @@ function onTimelinePointerUp() {
       ? poseKeyframes.find((k) => Math.abs(k.time - snappedTime) < 1e-6) || null
       : null;
     const actuallyMoved = Math.abs(snappedTime - originalTime) > 1e-9 || !!replaced;
-    moveKeyframe(originalTime, keyframeDragState.liveTime, pose, modelPosition);
+    moveKeyframe(originalTime, keyframeDragState.liveTime, pose, modelPosition, extra);
     if (actuallyMoved) {
-      pushUndo({ type: "keyframeMove", originalTime, originalPose: pose, originalModelPosition: modelPosition, targetTime: snappedTime, replaced });
+      pushUndo({ type: "keyframeMove", originalTime, originalPose: pose, originalModelPosition: modelPosition, originalExtra: extra, targetTime: snappedTime, replaced });
     }
     keyframeDragState = null;
     // 選択状態は、移動後のキーフレームの新しい位置に追従させる
@@ -2673,6 +3074,7 @@ pastePoseBtn.addEventListener("click", () => {
   if (!copiedPose) return;
   const beforePose = snapshotPose();
   applyPoseObject(copiedPose);
+  ikSyncAllFromPose(); // IK MODEの手足は、貼り付けたポーズの位置へターゲットを合わせる
   pushUndo({ type: "pastePose", beforePose });
   statusEl.textContent = "ポーズを貼り付けました(+◆で保存しないと移動時に失われます)";
   setTimeout(() => { statusEl.textContent = defaultStatusText(); }, 2500);
@@ -2770,14 +3172,14 @@ function currentAnimationData(name) {
     name,
     fps: FPS,
     totalFrames: TOTAL_FRAMES,
-    keyframes: poseKeyframes.map((k) => ({ time: k.time, pose: k.pose, modelPosition: k.modelPosition || null, ...(k.morph ? { morph: k.morph } : {}) })),
+    keyframes: poseKeyframes.map((k) => ({ time: k.time, pose: k.pose, modelPosition: k.modelPosition || null, ...(k.morph ? { morph: k.morph } : {}), ...(k.ik ? { ik: k.ik } : {}) })),
   };
 }
 
 function loadAnimationData(anim) {
   const maxTime = TOTAL_FRAMES / FPS;
   poseKeyframes = (anim.keyframes || [])
-    .map((k) => ({ time: Math.max(0, Math.min(maxTime, k.time)), pose: k.pose || null, modelPosition: k.modelPosition || null, ...(k.morph ? { morph: k.morph } : {}) }))
+    .map((k) => ({ time: Math.max(0, Math.min(maxTime, k.time)), pose: k.pose || null, modelPosition: k.modelPosition || null, ...(k.morph ? { morph: k.morph } : {}), ...(k.ik ? { ik: k.ik } : {}) }))
     .sort((a, b) => a.time - b.time);
   setCurrentTime(0);
   modelTransform.position.set(0, 0, 0);
@@ -2819,7 +3221,7 @@ function animationToExportJSON(anim) {
     totalFrames: anim.totalFrames,
     durationSeconds: anim.totalFrames / anim.fps,
     boneNames: allBones.map((b) => b.name),
-    keyframes: anim.keyframes.map((k) => ({ frame: Math.round(k.time * anim.fps), time: k.time, pose: k.pose, modelPosition: k.modelPosition || null, ...(k.morph ? { morph: k.morph } : {}) })),
+    keyframes: anim.keyframes.map((k) => ({ frame: Math.round(k.time * anim.fps), time: k.time, pose: k.pose, modelPosition: k.modelPosition || null, ...(k.morph ? { morph: k.morph } : {}), ...(k.ik ? { ik: k.ik } : {}) })),
   };
 }
 
@@ -2836,7 +3238,7 @@ function downloadJSON(obj, filename) {
 }
 
 function importAnimationJSON(json) {
-  loadAnimationData({ keyframes: (json.keyframes || []).map((k) => ({ time: k.time ?? k.frame / (json.fps || FPS), pose: k.pose || null, modelPosition: k.modelPosition || null, ...(k.morph ? { morph: k.morph } : {}) })) });
+  loadAnimationData({ keyframes: (json.keyframes || []).map((k) => ({ time: k.time ?? k.frame / (json.fps || FPS), pose: k.pose || null, modelPosition: k.modelPosition || null, ...(k.morph ? { morph: k.morph } : {}), ...(k.ik ? { ik: k.ik } : {}) })) });
   if (json.name) {
     saveCurrentAsAnimation(json.name);
     animNameInputEl.value = json.name;
@@ -3095,7 +3497,7 @@ for (const animName of BUILTIN_ANIMATIONS) {
         name: json.name || animName,
         fps,
         totalFrames: json.totalFrames || TOTAL_FRAMES,
-        keyframes: (json.keyframes || []).map((k) => ({ time: k.time ?? k.frame / fps, pose: k.pose || null, modelPosition: k.modelPosition || null, ...(k.morph ? { morph: k.morph } : {}) })),
+        keyframes: (json.keyframes || []).map((k) => ({ time: k.time ?? k.frame / fps, pose: k.pose || null, modelPosition: k.modelPosition || null, ...(k.morph ? { morph: k.morph } : {}), ...(k.ik ? { ik: k.ik } : {}) })),
       };
       if (!animations.some((a) => a.name === anim.name)) animations.push(anim);
       // 読み込みの完了順に関わらず、一覧は BUILTIN_ANIMATIONS の順に並べる
@@ -3243,7 +3645,10 @@ function render() {
     applyPoseAtTime(currentTime);
   }
 
+  ikUpdate(); // IK MODEの手足を解く(地面の補正はIKの結果を含めたポーズで計算する)
   applyGroundConstraint(); // ポーズ・位置が決まったあと、ギズモ・ボーン表示・描画の前に地面の補正を入れる
+  scene.updateMatrixWorld(true);
+  ikUpdateHandles();
   updateGizmoTransform();
   updateBoneDisplay();
   controls.update();
@@ -3266,6 +3671,10 @@ requestAnimationFrame(render);
 // テスト/デバッグ用に主要オブジェクトを公開
 // skeleton/allBonesはGLBインポート/ボクサーへの差し替えのたびに作り
 // 直される(let)ため、スナップショットではなくgetterで常に最新の値を返す
+window.__ik = {
+  state: ikState, setMode: setIkMode, solve: ikSolve, sync: ikSyncFromPose, chain: ikChain, handles: ikHandles,
+  get selected() { return ikSelected; },
+};
 window.__scene = {
   scene, camera, controls, root, modelTransform, cursorMarker,
   get skeleton() { return skeleton; },
