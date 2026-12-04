@@ -1162,6 +1162,9 @@ function rebuildSkeletonAndUI(bonesList) {
 // 指の3関節(付け根・第2・第1)の曲げ角度(度)。指の長さを0.45:0.32:0.23の3節に分けて順に曲げる
 const HAND_AUTO_SHAPES = { HandRelax: [25, 30, 15], HandGrip: [90, 105, 70] };
 const HAND_PHALANX = [0.45, 0.32, 0.23];
+// 親指(別パーツの場合)のMP関節・IP関節の曲げ角度(度)
+// 値は「親指の先を握った指の前(中節あたり)へ向けるのに必要な角度」に対する割合[MP関節, IP関節]
+const HAND_THUMB_SHAPES = { HandRelax: [0.2, 0.2], HandGrip: [0.65, 0.7] };
 // 指が独立したパーツ(つながっていない島)として作られている手では、その島ごとに根元をMP関節として曲げる。
 // 戻り値: items と同じ並びの [s0, 長さ, 島番号] 配列(指でない頂点はnull)。指の島が3つ未満ならnull
 function findFingerIslands(items, H, a, L) {
@@ -1190,14 +1193,19 @@ function findFingerIslands(items, H, a, L) {
   items.forEach((it, i) => {
     const r = find(i), sv = it.q.clone().sub(H).dot(a);
     let e = isl.get(r);
-    if (!e) { e = { lo: Infinity, hi: -Infinity, id: isl.size }; isl.set(r, e); }
-    e.lo = Math.min(e.lo, sv); e.hi = Math.max(e.hi, sv);
+    if (!e) { e = { lo: Infinity, hi: -Infinity, id: isl.size, members: [] }; isl.set(r, e); }
+    e.lo = Math.min(e.lo, sv); e.hi = Math.max(e.hi, sv); e.members.push(i);
   });
   // 指らしい島: 手首から離れて始まり、手の長さの25%以上あり、指先側まで届くもの
-  const fingers = [...isl.values()].filter((e) => e.lo > 0.08 * L && e.hi - e.lo > 0.25 * L && e.hi > 0.7 * L);
-  if (fingers.length < 3) return null;
+  const all = [...isl.values()];
+  const fingers = all.filter((e) => e.lo > 0.08 * L && e.hi - e.lo > 0.25 * L && e.hi > 0.7 * L);
   const fset = new Set(fingers);
-  return items.map((it, i) => { const e = isl.get(find(i)); return fset.has(e) ? [e.lo, e.hi - e.lo, e.id] : null; });
+  // 親指らしい島: 指でも一番大きな島(手の甲)でもない、ある程度の大きさの島
+  const main = all.reduce((x, y) => (y.members.length > x.members.length ? y : x), all[0]);
+  const thumbs = all.filter((e) => e !== main && !fset.has(e) && e.members.length >= 8).map((e) => e.members)
+    .filter((m) => { let mx = 0; for (const i of m) for (const j of m) mx = Math.max(mx, items[i].q.distanceTo(items[j].q)); return mx > 0.12 * L; });
+  const fingerInfo = fingers.length >= 3 ? items.map((it, i) => { const e = isl.get(find(i)); return fset.has(e) ? [e.lo, e.hi - e.lo, e.id] : null; }) : null;
+  return { fingerInfo, thumbs: fingerInfo ? thumbs.slice(0, 1) : thumbs.slice(0, 1) };
 }
 
 // 指が手の甲とつながって作られている場合: 手首から指先へ断面をスライスし、断面が指の本数(3つ以上)に分かれ始める位置をMP関節とする。
@@ -1326,7 +1334,7 @@ function ensureHandMorphs() {
     const nrm = nAxis.clone().addScaledVector(a, -nAxis.dot(a)).normalize();
     const wAxis = a.clone().cross(nrm).normalize();
     // 指の根元(MP関節)と長さ: 指が別パーツなら島ごと、ひとかたまりの手(ミトン状)なら手の長さの45%から先
-    const islands = findFingerIslands(items, H, a, L);
+    const islandInfo = findFingerIslands(items, H, a, L), islands = islandInfo.fingerInfo;
     const gS0 = (islands ? null : findKnuckleBySlices(items, H, a, wAxis, L)) ?? 0.45 * L;
     const medianH = (list) => { const hs = list.map((it) => it.q.clone().sub(H).dot(nrm)).sort((x, y) => x - y); return hs.length ? hs[Math.floor(hs.length / 2)] : 0; };
     const islandH0 = new Map();
@@ -1389,6 +1397,51 @@ function ensureHandMorphs() {
           nNew.set(0, 0, 0).addScaledVector(a, na * c - nn * sn).addScaledVector(nrm, na * sn + nn * c).addScaledVector(wAxis, nw);
           nNew.transformDirection(mesh.bindMatrixInverse);
           rec[name].nrm[it.i * 3] = nNew.x - nOld.x; rec[name].nrm[it.i * 3 + 1] = nNew.y - nOld.y; rec[name].nrm[it.i * 3 + 2] = nNew.z - nOld.z;
+        }
+      }
+      // 親指(別パーツの場合): 根元(MP)と中ほど(IP)で、握った指の前へ巻き込むように曲げる
+      for (const thumb of islandInfo.thumbs) {
+        const tK = HAND_THUMB_SHAPES[name];
+        // 根元: 腕側(手の向きaで一番手前)の頂点の重心。先端: 根元から一番遠い頂点
+        const byNear = thumb.slice().sort((x, y) => sOf(items[x].q) - sOf(items[y].q));
+        const B = new THREE.Vector3();
+        const nb = Math.max(1, Math.floor(byNear.length * 0.15));
+        for (let k = 0; k < nb; k++) B.add(items[byNear[k]].q);
+        B.multiplyScalar(1 / nb);
+        let tip = items[thumb[0]].q, tl = 0;
+        for (const i of thumb) { const dd = items[i].q.distanceTo(B); if (dd > tl) { tl = dd; tip = items[i].q; } }
+        if (!(tl > 1e-6)) continue;
+        const t = tip.clone().sub(B).normalize();
+        // 曲げる向き: 握った指の中節あたり(手のひら側の前方)へ
+        const gS = islands ? 0.3 * L : gS0, gF = islands ? 0.7 * L : L - gS0;
+        const target = H.clone().addScaledVector(a, gS + 0.15 * gF).addScaledVector(nrm, (islands ? 0 : gH0) + 0.45 * gF);
+        const toT = target.clone().sub(B).normalize();
+        const phi = Math.acos(THREE.MathUtils.clamp(toT.dot(t), -1, 1)); // 親指の先を目標へ向けるのに必要な角度
+        const tDeg = [THREE.MathUtils.radToDeg(phi) * tK[0], THREE.MathUtils.radToDeg(phi) * tK[1]];
+        const dir = target.sub(B); dir.addScaledVector(t, -dir.dot(t));
+        if (dir.lengthSq() < 1e-12) continue;
+        dir.normalize();
+        const axis = t.clone().cross(dir).normalize();
+        const J2 = B.clone().addScaledVector(t, 0.5 * tl);
+        const q1 = new THREE.Quaternion().setFromAxisAngle(axis, THREE.MathUtils.degToRad(tDeg[0]));
+        for (const i of thumb) {
+          const it = items[i];
+          const u = it.q.clone().sub(B).dot(t) / tl;
+          const f2 = THREE.MathUtils.clamp((u - 0.5 + 0.07) / 0.14, 0, 1);
+          const q2 = new THREE.Quaternion().setFromAxisAngle(axis, THREE.MathUtils.degToRad(tDeg[1] * f2));
+          pNew.copy(it.q).sub(J2).applyQuaternion(q2).add(J2).sub(B).applyQuaternion(q1).add(B);
+          const qAll = q1.clone().multiply(q2);
+          const mesh = it.mesh, g = mesh.geometry, n = g.attributes.position.count;
+          let rec = perMesh.get(mesh);
+          if (!rec) { rec = {}; perMesh.set(mesh, rec); }
+          if (!rec[name]) rec[name] = { pos: new Float32Array(n * 3), nrm: new Float32Array(n * 3) };
+          tmp.copy(pNew).applyMatrix4(mesh.bindMatrixInverse).sub(new THREE.Vector3().fromBufferAttribute(g.attributes.position, it.i));
+          rec[name].pos[it.i * 3] = tmp.x; rec[name].pos[it.i * 3 + 1] = tmp.y; rec[name].pos[it.i * 3 + 2] = tmp.z;
+          if (g.attributes.normal) {
+            nOld.fromBufferAttribute(g.attributes.normal, it.i);
+            nNew.copy(nOld).transformDirection(mesh.bindMatrix).applyQuaternion(qAll).transformDirection(mesh.bindMatrixInverse);
+            rec[name].nrm[it.i * 3] = nNew.x - nOld.x; rec[name].nrm[it.i * 3 + 1] = nNew.y - nOld.y; rec[name].nrm[it.i * 3 + 2] = nNew.z - nOld.z;
+          }
         }
       }
     }
@@ -3214,7 +3267,7 @@ requestAnimationFrame(render);
 // skeleton/allBonesはGLBインポート/ボクサーへの差し替えのたびに作り
 // 直される(let)ため、スナップショットではなくgetterで常に最新の値を返す
 window.__scene = {
-  scene, camera, root, modelTransform, cursorMarker,
+  scene, camera, controls, root, modelTransform, cursorMarker,
   get skeleton() { return skeleton; },
   get allBones() { return allBones; },
 };
