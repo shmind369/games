@@ -3174,3 +3174,10 @@ scene
 - 肩幅より外まで出る髪のトゲは頭に付ける(`HEAD_ALL_X`)。股関節は広いズボンで断面が測りにくいため
   `HIP_X=0.125`を指定した。関節カバー球は、関節の近くのテクスチャの色で塗る(`JOINT_TEXTURE_UV`)
 - 手の形のシェイプキー(握る・リラックス)は、このモデルにはまだ入っていない
+### 同梱ポーズ「fightStance」(格闘ゲームの構え)
+
+`index.html?anim=fightStance`で読み込める(キーフレーム1個のポーズ)。足を大きく開いて腰を落とし
+(左足を前・右足を後ろ)、体を少し右へひねって、左の拳を顔の高さ、右の拳を胸の前に置いた構え。
+両手は握りこぶし(`HandGrip`=1)。腰の高さ(`modelPosition`のY)は、足が地面に乗るようanime_boyで
+測った値。`python3 tools/make_fight_stance.py`で`assets/animations/fightStance.json`を作り直せる。
+左右を入れ替えたいときは、同ファイル先頭の`POSE`の左右を入れ替える。
