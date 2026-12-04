@@ -11,6 +11,7 @@
     # box_usa: ボーン・スキン入りのGLBを書き出す(アプリの📥で読み込める)
     python3 tools/tpose_rig.py box_usa path/to/box_usa.glb assets/box_usa_rigged.glb
     python3 tools/tpose_rig.py china path/to/china_rig.glb assets/china_rigged.glb
+    python3 tools/tpose_rig.py anime_boy path/to/anime_boy_3d_model.glb assets/anime_boy_rigged.glb
 
 以前の前処理は、三角形を3頂点の多数決でパーツへ丸ごと割り当てていたうえ、
 切れ目の位置とボーンの回転中心(関節)が一致していなかったため、関節を曲げると
@@ -62,14 +63,27 @@ PRESETS = {
         HEAD_ALL_X=True,
         JOINT_TEXTURE_UV=True,
     ),
+    # anime_boy: Tripo製・テクスチャなし(単色グレー)。1つのメッシュに3体入って
+    # いるため、KEEPで一番大きい正面向きの1体(元の座標で x<0.15, z>0.1 の範囲)
+    # だけを残す。関節カバー球・本体とも元のマテリアルと同じグレーで塗る
+    "anime_boy": dict(
+        KEEP=((-0.6, 0.15), (0.1, 0.35)),
+        SHOULDER_X=0.19, ELBOW_X=0.38, WRIST_X=0.50,
+        HIP_Y=0.95, KNEE_Y=0.62, ANKLE_Y=0.19,
+        SPINE_Y=1.08, CHEST_Y=1.20, NECK_Y=1.38, HEAD_Y=1.44,
+        NECK_HALF_W=0.08, ARM_MIN_Y=1.20, HIPS_Y=1.00,
+        HEAD_ALL_X=True,
+        COLOR=[204, 204, 204],
+    ),
 }
 MARGIN = 0.02       # 子パーツを親側へはみ出させる重なり幅(曲げたときの隙間対策)
 ARM_DOWN_DEG = 80   # Tポーズの腕を肩中心に下げる角度(90°だと胴体にめり込むため少し開く)
 SKIN_COLOR = [217, 160, 102]  # 関節カバー球の色(初期のプリミティブ版と同じ肌色)
+BODY_COLOR = None             # テクスチャのないモデルの本体色(sRGB 0-255)。PRESETSのCOLORで設定
 
 
 # ---------- glbの読み込み ----------
-def load_glb(path):
+def load_glb(path, keep=None):
     f = open(path, "rb").read()
     jl = struct.unpack("<I", f[12:16])[0]
     j = json.loads(f[20:20 + jl])
@@ -84,9 +98,19 @@ def load_glb(path):
 
     P = acc(prim["attributes"]["POSITION"], np.float32, 3)
     N = acc(prim["attributes"]["NORMAL"], np.float32, 3)
-    U = acc(prim["attributes"]["TEXCOORD_0"], np.float32, 2)
+    # UVのないモデル(テクスチャなしの単色)は全頂点UV=(0,0)として扱う
+    U = acc(prim["attributes"]["TEXCOORD_0"], np.float32, 2) if "TEXCOORD_0" in prim["attributes"] else np.zeros((len(P), 2))
     ia = j["accessors"][prim["indices"]]
     I = acc(prim["indices"], np.uint32 if ia["componentType"] == 5125 else np.uint16, 1).astype(int).reshape(-1, 3)
+    if keep:
+        # 1つのメッシュに複数体のキャラクターが入っているモデルは、残す1体の
+        # 範囲(元の座標でのx・zの範囲)に3頂点とも入る三角形だけを残す
+        (x0, x1), (z0, z1) = keep
+        inside = (P[:, 0] > x0) & (P[:, 0] < x1) & (P[:, 2] > z0) & (P[:, 2] < z1)
+        I = I[inside[I].all(1)]
+        used = np.unique(I)
+        remap = -np.ones(len(P), int); remap[used] = np.arange(len(used))
+        P, N, U, I = P[used], N[used], U[used], remap[I]
     img = None
     if j.get("images"):
         bv = j["bufferViews"][j["images"][0]["bufferView"]]
@@ -127,7 +151,7 @@ def mirror(p): return np.array([-p[0], p[1], p[2]])
 
 
 def rig(src, c):
-    P, N, U, I, img = load_glb(src)
+    P, N, U, I, img = load_glb(src, c.get("KEEP"))
     V = np.hstack([P, N, U])  # 1頂点 = [x,y,z, nx,ny,nz, u,v]
     TRIS = [V[t] for t in I]
 
@@ -413,7 +437,7 @@ def write_glb(parts, joints, bone_world, img, out_path, name):
         "meshes": [{"name": name, "primitives": prims}],
         "skins": [{"name": "Armature", "joints": [1 + i for i in range(len(bones))], "skeleton": 1 + bidx["Hips"], "inverseBindMatrices": ibm_acc}],
         "materials": [
-            {"name": "body", "pbrMetallicRoughness": ({"baseColorTexture": {"index": 0}} if img else {}) | {"metallicFactor": 0, "roughnessFactor": 0.9}},
+            {"name": "body", "pbrMetallicRoughness": ({"baseColorTexture": {"index": 0}} if img else {"baseColorFactor": [srgb_to_lin(x) for x in BODY_COLOR] + [1]} if BODY_COLOR else {}) | {"metallicFactor": 0, "roughnessFactor": 0.9 if img else 0.55}},
             {"name": "joint", "pbrMetallicRoughness": {"baseColorFactor": [srgb_to_lin(x) for x in SKIN_COLOR] + [1], "metallicFactor": 0, "roughnessFactor": 0.6}},
         ],
         "accessors": accs,
@@ -446,5 +470,7 @@ if __name__ == "__main__":
             write_glb(parts, joints, bone_world, img, sys.argv[2], "boxer")
     else:
         src, out = sys.argv[2], sys.argv[3]
+        if "COLOR" in PRESETS[model]:
+            SKIN_COLOR = BODY_COLOR = PRESETS[model]["COLOR"]
         parts, joints, bone_world, img = rig(src, PRESETS[model])
         write_glb(parts, joints, bone_world, img, out, model)
