@@ -1061,8 +1061,33 @@ function setMorphWeights(w) {
   }
   syncMorphSliders();
 }
+// 手の形は1本のスライダー(0=開いた手 / 50=リラックス / 100=握る)で操作する。
+// シェイプキーは加算で効くので、リラックス(R)と握る(G)の間は
+//   h<=0.5: R = h/0.5, G = 0          (開く→リラックス)
+//   h> 0.5: R = 1-t,   G = t (t=(h-0.5)/0.5)   (リラックス→握る。R/Gの重み付き平均の形)
+// の重みに換算する。逆に、キーフレーム補間などで決まった重み(R,G)からスライダー値を
+// 求める式は h = 0.5*R + G(上の2つの範囲では元のhに戻る)
+const HAND_KEYS = ["HandRelax", "HandGrip"];
+let handSingle = false; // HandRelax・HandGripの両方があるときは1本のスライダーにまとめる
+function handSliderToWeights(h) {
+  if (h <= 0.5) return { HandRelax: h / 0.5, HandGrip: 0 };
+  const t = (h - 0.5) / 0.5;
+  return { HandRelax: 1 - t, HandGrip: t };
+}
+function handWeightsToSlider(w) {
+  return Math.max(0, Math.min(1, 0.5 * (w.HandRelax || 0) + (w.HandGrip || 0)));
+}
 function syncMorphSliders() {
   const w = getMorphWeights();
+  if (handSingle) {
+    const inp = morphInputs.hand;
+    if (inp) {
+      const v = Math.round(handWeightsToSlider(w) * 100);
+      inp.range.value = String(v);
+      inp.out.textContent = String(v);
+    }
+    return;
+  }
   for (const name of morphNames) {
     const inp = morphInputs[name];
     if (!inp) continue;
@@ -1082,6 +1107,22 @@ function refreshMorphUI() {
   if (morphNames.length === 0) setMorphPanelOpen(false);
   morphSlidersEl.innerHTML = "";
   for (const k of Object.keys(morphInputs)) delete morphInputs[k];
+  handSingle = HAND_KEYS.every((k) => morphNames.includes(k));
+  if (handSingle) {
+    // 開く0 / リラックス50 / 握る100 の1本スライダー(目盛りの位置にラベルを置く)
+    const row = document.createElement("div");
+    row.className = "mpHand";
+    row.innerHTML = `<div class="mpHandTop"><label for="morph_hand">スライダー</label><output></output></div>
+      <input type="range" id="morph_hand" min="0" max="100" step="1" value="0" list="morphHandTicks">
+      <datalist id="morphHandTicks"><option value="0"></option><option value="50"></option><option value="100"></option></datalist>
+      <div class="mpTicks"><span>開く 0</span><span>リラックス 50</span><span>握る 100</span></div>`;
+    const range = row.querySelector("input"), out = row.querySelector("output");
+    range.addEventListener("input", () => setMorphWeights(handSliderToWeights(Number(range.value) / 100)));
+    morphInputs.hand = { range, out };
+    morphSlidersEl.appendChild(row);
+    syncMorphSliders();
+    return;
+  }
   for (const name of morphNames) {
     const row = document.createElement("div");
     row.className = "mpRow";
@@ -2523,7 +2564,7 @@ refreshAnimSelect();
 // index.html?anim=<名前> を開いた場合は、そのアニメーションを最初から
 // タイムラインへ読み込み、アニメーション名欄にも名前を入れておく
 // (そのまま📤を押すと <名前>.json として書き出せる)
-const BUILTIN_ANIMATIONS = ["leftPunch", "leftPunch1", "rightLowKick", "rightHighKick"];
+const BUILTIN_ANIMATIONS = ["leftPunch", "leftPunch1", "rightLowKick", "rightHighKick", "jump", "leftJab"];
 // 初期モデルの読み込み(?model=指定時は非同期)が終わる前にアニメーションを
 // タイムラインへ読み込むと、モデル差し替え時のclearCurrentModelでキーフレームが
 // 消えてしまうため、?anim=の読み込みはモデルの準備完了を待ってから行う
