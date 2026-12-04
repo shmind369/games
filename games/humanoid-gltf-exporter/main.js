@@ -1162,6 +1162,92 @@ function rebuildSkeletonAndUI(bonesList) {
 // 指の3関節(付け根・第2・第1)の曲げ角度(度)。指の長さを0.45:0.32:0.23の3節に分けて順に曲げる
 const HAND_AUTO_SHAPES = { HandRelax: [25, 30, 15], HandGrip: [90, 105, 70] };
 const HAND_PHALANX = [0.45, 0.32, 0.23];
+// 指が独立したパーツ(つながっていない島)として作られている手では、その島ごとに根元をMP関節として曲げる。
+// 戻り値: items と同じ並びの [s0, 長さ, 島番号] 配列(指でない頂点はnull)。指の島が3つ未満ならnull
+function findFingerIslands(items, H, a, L) {
+  const n = items.length, parent = items.map((_, i) => i);
+  const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  const unite = (x, y) => { x = find(x); y = find(y); if (x !== y) parent[x] = y; };
+  // 同じ位置の頂点(法線やUVの境目で分かれたもの)をつなぐ
+  const key = new Map(), tol = L * 1e-3;
+  items.forEach((it, i) => {
+    const k = `${Math.round(it.q.x / tol)},${Math.round(it.q.y / tol)},${Math.round(it.q.z / tol)}`;
+    if (key.has(k)) unite(i, key.get(k)); else key.set(k, i);
+  });
+  // 三角形でつなぐ
+  const lookup = new Map();
+  items.forEach((it, i) => { let m = lookup.get(it.mesh); if (!m) { m = new Map(); lookup.set(it.mesh, m); } m.set(it.i, i); });
+  for (const [mesh, m] of lookup) {
+    const ix = mesh.geometry.index ? mesh.geometry.index.array : null;
+    const cnt = ix ? ix.length : mesh.geometry.attributes.position.count;
+    for (let t = 0; t + 2 < cnt; t += 3) {
+      const v = [0, 1, 2].map((e) => m.get(ix ? ix[t + e] : t + e));
+      if (v[0] !== undefined && v[1] !== undefined) unite(v[0], v[1]);
+      if (v[1] !== undefined && v[2] !== undefined) unite(v[1], v[2]);
+    }
+  }
+  const isl = new Map();
+  items.forEach((it, i) => {
+    const r = find(i), sv = it.q.clone().sub(H).dot(a);
+    let e = isl.get(r);
+    if (!e) { e = { lo: Infinity, hi: -Infinity, id: isl.size }; isl.set(r, e); }
+    e.lo = Math.min(e.lo, sv); e.hi = Math.max(e.hi, sv);
+  });
+  // 指らしい島: 手首から離れて始まり、手の長さの25%以上あり、指先側まで届くもの
+  const fingers = [...isl.values()].filter((e) => e.lo > 0.08 * L && e.hi - e.lo > 0.25 * L && e.hi > 0.7 * L);
+  if (fingers.length < 3) return null;
+  const fset = new Set(fingers);
+  return items.map((it, i) => { const e = isl.get(find(i)); return fset.has(e) ? [e.lo, e.hi - e.lo, e.id] : null; });
+}
+
+// 指が手の甲とつながって作られている場合: 手首から指先へ断面をスライスし、断面が指の本数(3つ以上)に分かれ始める位置をMP関節とする。
+// 見つからなければnull
+function findKnuckleBySlices(items, H, a, wAxis, L) {
+  const lookup = new Map();
+  items.forEach((it) => { let m = lookup.get(it.mesh); if (!m) { m = new Map(); lookup.set(it.mesh, m); } m.set(it.i, it.q); });
+  const tris = [];
+  for (const [mesh, m] of lookup) {
+    const ix = mesh.geometry.index ? mesh.geometry.index.array : null;
+    const cnt = ix ? ix.length : mesh.geometry.attributes.position.count;
+    for (let t = 0; t + 2 < cnt; t += 3) {
+      const p = [0, 1, 2].map((e) => m.get(ix ? ix[t + e] : t + e));
+      if (!p[0] || !p[1] || !p[2]) continue;
+      tris.push(p.map((v) => { const r = v.clone().sub(H); return [r.dot(a), r.dot(wAxis)]; }));
+    }
+  }
+  if (tris.length < 20) return null;
+  let wSpan = 0;
+  for (const t of tris) for (const v of t) wSpan = Math.max(wSpan, Math.abs(v[1]));
+  const eps = wSpan * 0.02, N = 80, counts = [];
+  for (let k = 0; k <= N; k++) {
+    const sp = (k / N) * L, iv = [];
+    for (const t of tris) {
+      const ws = [];
+      for (let e = 0; e < 3; e++) {
+        const A = t[e], B = t[(e + 1) % 3];
+        if ((A[0] - sp) * (B[0] - sp) <= 0 && A[0] !== B[0]) ws.push(A[1] + ((sp - A[0]) / (B[0] - A[0])) * (B[1] - A[1]));
+      }
+      if (ws.length >= 2) iv.push([Math.min(...ws), Math.max(...ws)]);
+    }
+    iv.sort((x, y) => x[0] - y[0]);
+    let c = 0, end = -Infinity;
+    for (const [lo, hi] of iv) { if (lo > end + eps) c++; end = Math.max(end, hi); }
+    counts.push(c);
+  }
+  // 3つ以上に分かれた断面の中で一番多い本数(=指の本数)になった最初の位置。その先も大半で分かれていること
+  const freq = new Map();
+  for (const c of counts) if (c >= 3) freq.set(c, (freq.get(c) || 0) + 1);
+  if (freq.size === 0) return null;
+  const plateau = [...freq.entries()].sort((x, y) => y[1] - x[1])[0][0];
+  for (let k = 1; k < N * 0.8; k++) {
+    if (counts[k] < plateau) continue;
+    let ok = 0, tot = 0;
+    for (let j = k; j <= Math.min(N, k + Math.floor(N * 0.3)); j++) { tot++; if (counts[j] >= 3) ok++; }
+    if (ok >= tot * 0.8) return (k / N) * L;
+  }
+  return null;
+}
+
 const HAND_FINGER_WORDS = /finger|thumb|index|middle|ring|pinky|little|\d$/i;
 function ensureHandMorphs() {
   const meshes = allMeshes.filter((m) => m.isSkinnedMesh && m.skeleton && m.geometry && m.geometry.attributes.skinIndex && m.geometry.attributes.skinWeight);
@@ -1239,37 +1325,52 @@ function ensureHandMorphs() {
     if (nAxis.dot(new THREE.Vector3(-sx, -1, 0)) < 0) nAxis.negate(); // 体の中心側・下を向く側が手のひら
     const nrm = nAxis.clone().addScaledVector(a, -nAxis.dot(a)).normalize();
     const wAxis = a.clone().cross(nrm).normalize();
-    const s0 = 0.45 * L, fingerLen = L - s0;
-    const hs = items.filter((it) => { const s = sOf(it.q); return s >= s0; }).map((it) => it.q.clone().sub(H).dot(nrm)).sort((x, y) => x - y);
-    const h0 = hs.length ? hs[Math.floor(hs.length / 2)] : 0; // 指の中心線の高さ
+    // 指の根元(MP関節)と長さ: 指が別パーツなら島ごと、ひとかたまりの手(ミトン状)なら手の長さの45%から先
+    const islands = findFingerIslands(items, H, a, L);
+    const gS0 = (islands ? null : findKnuckleBySlices(items, H, a, wAxis, L)) ?? 0.45 * L;
+    const medianH = (list) => { const hs = list.map((it) => it.q.clone().sub(H).dot(nrm)).sort((x, y) => x - y); return hs.length ? hs[Math.floor(hs.length / 2)] : 0; };
+    const islandH0 = new Map();
+    if (islands) {
+      const groups = new Map();
+      items.forEach((it, i) => { const f = islands[i]; if (f) { if (!groups.has(f[2])) groups.set(f[2], []); groups.get(f[2]).push(it); } });
+      for (const [id, list] of groups) islandH0.set(id, medianH(list));
+    }
+    const gH0 = medianH(items.filter((it) => sOf(it.q) >= gS0)); // 指の中心線の高さ
+    const fingerOf = (i) => {
+      if (islands) { const f = islands[i]; return f ? { s0: f[0], len: f[1], h0: islandH0.get(f[2]) } : null; }
+      return { s0: gS0, len: L - gS0, h0: gH0 };
+    };
 
     const tmp = new THREE.Vector3(), pNew = new THREE.Vector3(), nOld = new THREE.Vector3(), nNew = new THREE.Vector3();
     for (const [name, degs] of Object.entries(HAND_AUTO_SHAPES)) {
-      // 指の中心線を関節ごとに曲げる。角度は関節の前後(blend幅)でなめらかに増やし、中心線を数値積分して位置を求める
-      const joints = [], seg = [0];
+      // 指の中心線を関節ごとに曲げる(長さ1で計算して指ごとに拡大)。角度は関節の前後でなめらかに増やし、中心線を数値積分して位置を求める
+      const joints = [];
       let acc = 0;
-      for (let k = 0; k < 3; k++) { joints.push(acc * fingerLen); acc += HAND_PHALANX[k]; }
-      const blend = 0.07 * fingerLen;
+      for (let k = 0; k < 3; k++) { joints.push(acc); acc += HAND_PHALANX[k]; }
+      const blend = 0.07;
       const thetaAt = (u) => {
         let t = 0;
         for (let k = 0; k < 3; k++) t += THREE.MathUtils.degToRad(degs[k]) * THREE.MathUtils.clamp((u - joints[k] + blend) / (2 * blend), 0, 1);
         return t;
       };
-      const STEPS = 200, du = fingerLen * 1.05 / STEPS;
+      const STEPS = 200, du = 1.05 / STEPS;
       const cu = [0], cv = [0], ct = [thetaAt(0)];
       for (let k = 1; k <= STEPS; k++) {
         const tm = thetaAt((k - 0.5) * du);
         cu.push(cu[k - 1] + Math.cos(tm) * du); cv.push(cv[k - 1] + Math.sin(tm) * du); ct.push(thetaAt(k * du));
       }
-      for (const it of items) {
+      for (let ii = 0; ii < items.length; ii++) {
+        const it = items[ii], fg = fingerOf(ii);
+        if (!fg || !(fg.len > 1e-6)) continue;
+        const s0 = fg.s0, fingerLen = fg.len, h0 = fg.h0;
         const r = it.q.clone().sub(H);
         const s = r.dot(a);
         if (s <= s0) continue;
         const h = r.dot(nrm) - h0, wv = r.dot(wAxis);
-        const u = Math.min(s - s0, fingerLen * 1.05), fk = u / du, k0 = Math.min(STEPS - 1, Math.floor(fk)), f = fk - k0;
-        const Cu = cu[k0] + (cu[k0 + 1] - cu[k0]) * f, Cv = cv[k0] + (cv[k0 + 1] - cv[k0]) * f;
+        const un = (s - s0) / fingerLen, u = Math.min(un, 1.05), fk = u / du, k0 = Math.min(STEPS - 1, Math.floor(fk)), f = fk - k0;
+        const Cu = (cu[k0] + (cu[k0 + 1] - cu[k0]) * f) * fingerLen, Cv = (cv[k0] + (cv[k0 + 1] - cv[k0]) * f) * fingerLen;
         const th = ct[k0] + (ct[k0 + 1] - ct[k0]) * f;
-        const extra = (s - s0) - u; // 想定より先にある頂点はそのまま延長
+        const extra = (un - u) * fingerLen; // 想定より先にある頂点はそのまま延長
         const ca = Math.cos(th), sa = Math.sin(th);
         const pu = Cu + extra * ca - h * sa, pv = Cv + extra * sa + h * ca;
         pNew.copy(H).addScaledVector(a, s0 + pu).addScaledVector(nrm, h0 + pv).addScaledVector(wAxis, wv);
