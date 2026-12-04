@@ -387,6 +387,13 @@
     #morphPanel[hidden] { display: none; }
     #morphPanel .mpHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; font-weight: 800; color: var(--gold); letter-spacing: 0.08em; }
     #morphPanel .mpHead button { font: 700 11px/1 var(--font); color: var(--ink); background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); border-radius: 8px; padding: 6px 10px; touch-action: manipulation; }
+    /* 手の形: 開く0 / リラックス50 / 握る100 の1本スライダー */
+    .mpHand { padding: 2px 0 4px; }
+    .mpHandTop { display: flex; align-items: center; justify-content: space-between; font-weight: 700; }
+    .mpHandTop output { font-variant-numeric: tabular-nums; color: var(--gold); font-size: 15px; font-weight: 800; }
+    .mpHand input[type=range] { width: 100%; margin: 4px 0 0; accent-color: #4b9bff; touch-action: none; height: 32px; }
+    .mpTicks { display: flex; justify-content: space-between; font-size: 11px; color: var(--sub); }
+    .mpTicks span:nth-child(2) { text-align: center; }
     .mpRow { display: grid; grid-template-columns: 72px minmax(0, 1fr) 40px; align-items: center; gap: 8px; height: 36px; }
     .mpRow label { font-weight: 700; }
     .mpRow output { text-align: right; font-variant-numeric: tabular-nums; color: var(--sub); }
@@ -528,7 +535,7 @@
       <!-- 手の形(シェイプキー)。モデルが手のシェイプキーを持つときだけ「手」ボタンで開く。
            スライダーで0〜100%を混ぜる。値は「+◆」でポーズと一緒にキーフレームへ記録される -->
       <div id="morphPanel" hidden>
-        <div class="mpHead"><span>手の形</span><button id="morphResetBtn" type="button">開く(0%)</button></div>
+        <div class="mpHead"><span>手の形</span><button id="morphResetBtn" type="button">開く(0)</button></div>
         <div id="morphSliders"></div>
       </div>
       <div id="status">タップでボーン選択・ドラッグで回転</div>
