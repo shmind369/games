@@ -564,13 +564,15 @@ function loadModelFromGLTFScene(gltfScene) {
 
 let selectedBone = null;
 
-// ---------- 編集モード(POSE / MOVE) ----------
-// POSE: 選択した関節を3軸回転させる(既存の操作)。
-// MOVE: 現在のポーズ(各ボーンの回転・キーフレームに保存された値)を一切
-// 変更せず、モデル全体(modelTransform)の位置だけをドラッグで移動する。
-// この2つは完全に別の編集対象(pose = ボーンの回転、transform = モデル
-// 全体の位置)であり、互いのデータを一切混ぜない
-let editMode = "pose";
+// ---------- 操作の仕分け(POSE/MOVEの切替は無い) ----------
+// ・ギズモのリングをドラッグ: 選択した関節を回転(POSE)
+// ・Hips(ルートのボーン)を選択中に、リング以外の場所をドラッグ: モデル全体(modelTransform)
+//   の位置を移動(MOVE)。各ボーンの回転・キーフレームのポーズには一切触れない
+// ・ボーン未選択のFREE CAMERA: ドラッグで視点回転
+// pose(ボーンの回転)とtransform(モデル全体の位置)は完全に別のデータで、混ぜない
+function isRootBone(b) {
+  return !!b && !allBones.includes(b.parent);
+}
 
 // ---------- 肘・膝の回転軸(ヒンジ軸)をボーンのローカル座標系から判定する ----------
 // 「肘・膝は1軸のみ回転可能」とするため、どのローカル軸がその1軸に
@@ -760,10 +762,7 @@ function easyAxisForView(viewKey) {
 }
 
 function updateGizmoTransform() {
-  // MOVEモード中は関節の回転操作を行わないため、紛らわしくないようギズモ
-  // 自体を非表示にする(選択状態そのものは保持したままなので、POSEモードへ
-  // 戻れば同じボーンのギズモがそのまま復帰する)
-  if (!selectedBone || editMode !== "pose") {
+  if (!selectedBone) {
     selectionGizmo.visible = false;
     return;
   }
@@ -832,7 +831,7 @@ function setSelectedBone(b) {
   selectedBoneLabelEl.textContent = b ? b.name : "なし";
   // ボーン選択中は、ギズモのリングをドラッグする操作を優先するため、
   // カメラのオービット(OrbitControls)は無効化しておく
-  controls.enabled = editMode === "pose" && !selectedBone;
+  controls.enabled = !selectedBone;
   updateGizmoAxesForSelection();
   updateGizmoTransform(); // 次の描画フレームを待たず、選択直後にギズモの表示状態を反映する
 }
@@ -841,24 +840,8 @@ boneSelectEl.addEventListener("change", () => {
   setSelectedBone(boneNameToBone[boneSelectEl.value] || null);
 });
 
-// ---------- [POSE]/[MOVE]モード切替 ----------
-const modePoseBtn = document.getElementById("modePoseBtn");
-const modeMoveBtn = document.getElementById("modeMoveBtn");
-function setEditMode(mode) {
-  editMode = mode;
-  modePoseBtn.classList.toggle("active", mode === "pose");
-  modeMoveBtn.classList.toggle("active", mode === "move");
-  if (mode === "move") {
-    // MOVEに切り替えた瞬間にリングドラッグ中だった場合はハイライトを戻す
-    if (activeRingDrag) { setRingHighlight(activeRingDrag.key, false); activeRingDrag = null; }
-    controls.enabled = false;
-  } else {
-    controls.enabled = !selectedBone;
-  }
-  updateGizmoTransform();
-}
-modePoseBtn.addEventListener("click", () => setEditMode("pose"));
-modeMoveBtn.addEventListener("click", () => setEditMode("move"));
+// ---------- [POSE]/[MOVE]モード切替(廃止: 上の「操作の仕分け」を参照) ----------
+
 
 // ---------- タップでボーン選択・ドラッグでボーンを回転(FK) ----------
 // 注意: Three.jsのSkinnedMeshの標準レイキャストは、ポーズ変更後の変形済み
@@ -1280,7 +1263,7 @@ const NO_REFERENCE = new THREE.Vector3();
 
 function pinchEligible(view) {
   if (view !== "free") return true;
-  return !(editMode === "pose" && !selectedBone);
+  return !!selectedBone;
 }
 
 // 1本目の指で始まっていた操作を中止する(ギズモのリングを回していた場合は、
@@ -1399,9 +1382,7 @@ canvas.addEventListener("wheel", (evt) => {
 function onPointerDownGate(evt) {
   const key = viewAt(evt.clientX, evt.clientY);
   setActiveView(key);
-  // MOVEモード中はどのビュー・選択状態でもオービットを無効化し、
-  // ドラッグを常にモデル全体の移動操作に専念させる
-  controls.enabled = editMode === "pose" && key === "free" && !selectedBone;
+  controls.enabled = key === "free" && !selectedBone;
 }
 canvas.addEventListener("pointerdown", onPointerDownGate, { capture: true });
 
@@ -1455,7 +1436,7 @@ function onPointerMoveModel(evt) {
 
 function onPointerUpModel() {
   modelDrag = null;
-  controls.enabled = false; // POSEモードへ切り替えるまでオービットは無効のまま
+  controls.enabled = !selectedBone;
 }
 
 const DRAG_THRESHOLD_PX = 6; // この移動量未満なら「タップ」、以上なら「ドラッグ」とみなす
@@ -1482,8 +1463,8 @@ function beginRingDrag(evt, ringHit, key) {
 }
 
 function onPointerDownPose(evt) {
-  if (editMode === "move") { onPointerDownModel(evt); return; }
   activeRingDrag = null;
+  modelDrag = null;
   pointerDownInfo = { x: evt.clientX, y: evt.clientY, hitBone: null };
 
   if (selectedBone) {
@@ -1495,12 +1476,27 @@ function onPointerDownPose(evt) {
       controls.enabled = false;
       return; // ギズモを掴んだ場合はタップ判定(ボーンの選択切替)は行わない
     }
+    // Hips選択中にリング以外をスライドしたらモデルを移動する(ここでは準備だけ。
+    // 動かさずに離した「タップ」は従来どおりボーンの選択・解除として扱うため、
+    // 実際の移動はDRAG_THRESHOLD_PXを超えてから始める)
+    if (isRootBone(selectedBone)) {
+      onPointerDownModel(evt);
+      modelDrag.armed = true; // まだ移動を始めていない
+    }
   }
   pointerDownInfo.hitBone = pickBoneAt(evt.clientX, evt.clientY);
 }
 
 function onPointerMovePose(evt) {
-  if (editMode === "move") { onPointerMoveModel(evt); return; }
+  if (modelDrag) {
+    if (modelDrag.armed) {
+      if (Math.hypot(evt.clientX - modelDrag.startClientX, evt.clientY - modelDrag.startClientY) < DRAG_THRESHOLD_PX) return;
+      modelDrag.armed = false;
+      modelDrag.moved = true;
+    }
+    onPointerMoveModel(evt);
+    return;
+  }
   if (activeRingDrag) {
     const key = viewAt(evt.clientX, evt.clientY); // ドラッグ中に象限をまたいでも、その時点のビューで再投影する
     const currentAngle = screenAngleAround(activeRingDrag.center, evt.clientX, evt.clientY, key);
@@ -1514,7 +1510,11 @@ function onPointerMovePose(evt) {
 }
 
 function onPointerUpPose(evt) {
-  if (editMode === "move") { onPointerUpModel(); return; }
+  if (modelDrag) {
+    const moved = !!modelDrag.moved;
+    onPointerUpModel();
+    if (moved) { pointerDownInfo = null; return; } // モデルを動かした操作は、ボーンの選択切替(タップ)にしない
+  }
   if (activeRingDrag) {
     setRingHighlight(activeRingDrag.key, false);
     // ドラッグによって実際に回転が変化した場合のみUndo履歴に積む
@@ -1528,7 +1528,7 @@ function onPointerUpPose(evt) {
     }
     activeRingDrag = null;
     pointerDownInfo = null;
-    controls.enabled = editMode === "pose" && !selectedBone;
+    controls.enabled = !selectedBone;
     return;
   }
   if (!pointerDownInfo) return;
@@ -1543,7 +1543,7 @@ function onPointerUpPose(evt) {
     }
   }
   pointerDownInfo = null;
-  controls.enabled = editMode === "pose" && !selectedBone;
+  controls.enabled = !selectedBone;
 }
 
 canvas.addEventListener("pointerdown", onPointerDownPose);
@@ -1554,7 +1554,7 @@ canvas.addEventListener("pointercancel", () => {
   activeRingDrag = null;
   pointerDownInfo = null;
   modelDrag = null;
-  controls.enabled = editMode === "pose" && !selectedBone;
+  controls.enabled = !selectedBone;
 });
 
 // ---------- タイムライン・キーフレーム ----------
@@ -2921,8 +2921,6 @@ window.__fk = {
   deleteSelectedKeyframe: () => deleteKeyframeBtn.click(),
   isDeleteKeyframeBtnDisabled: () => deleteKeyframeBtn.disabled,
   // POSE/MOVEモードのテスト/デバッグ用
-  getEditMode: () => editMode,
-  setEditMode,
   getModelTransformPosition: () => modelTransform.position.toArray(),
   isOrbitControlsEnabled: () => controls.enabled,
   // 3Dカーソル(基準点)のテスト/デバッグ用
