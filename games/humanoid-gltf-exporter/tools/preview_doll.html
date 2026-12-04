@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>Doll preview</title>
+<style>html,body{margin:0;background:#2a2b30}canvas{display:block}</style></head>
+<body>
+<canvas id="c" width="1312" height="1170"></canvas>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.min.js" } }</script>
+<script type="module">
+// 参考画像と同じ配置(左に正面の大きな絵、右上に横、右下に背面)で doll_rigged.glb を描く確認用ページ
+import * as THREE from "three";
+import { GLTFLoader } from "../vendor/loaders/GLTFLoader.js";
+const canvas = document.getElementById("c");
+const r = new THREE.WebGLRenderer({ canvas, antialias: true });
+r.setScissorTest(true);
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xffffff, 0x55565c, 1.1));
+const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(1.2, 2.5, 3); scene.add(key);
+const rim = new THREE.DirectionalLight(0xffffff, 0.6); rim.position.set(-2, 1.5, -2); scene.add(rim);
+const grid = new THREE.GridHelper(6, 30, 0x45464d, 0x3a3b41); scene.add(grid);
+const gltf = await new GLTFLoader().loadAsync("../assets/doll_rigged.glb" + location.search);
+scene.add(gltf.scene);
+const views = [
+  { x: 0, y: 0, w: 885, h: 1170, pos: [0, 0.8, 4], half: 0.84 },
+  { x: 890, y: 0, w: 422, h: 582, pos: [4, 0.8, 0], half: 0.84 },
+  { x: 890, y: 588, w: 422, h: 582, pos: [0, 0.8, -4], half: 0.84 },
+];
+for (const v of views) {
+  const a = v.w / v.h, cam = new THREE.OrthographicCamera(-v.half * a, v.half * a, v.half, -v.half, 0.1, 20);
+  cam.position.set(...v.pos); cam.lookAt(0, 0.8, 0);
+  r.setViewport(v.x, 1170 - v.y - v.h, v.w, v.h); r.setScissor(v.x, 1170 - v.y - v.h, v.w, v.h);
+  scene.background = new THREE.Color(0x2c2d33);
+  r.render(scene, cam);
+}
+window.previewReady = true;
+</script>
+</body></html>

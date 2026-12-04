@@ -362,14 +362,35 @@
     /* 1行: [ボーン常時表示] [ボーン選択] [POSE/MOVE]。Frame/Timeはタイムライン欄の上に小さく移した */
     #timelineReadout {
       display: grid;
-      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-columns: auto auto minmax(0, 1fr) auto;
       align-items: center;
       column-gap: 7px;
       font-size: 11px;
     }
-    #boneModeWrap { grid-column: 1; }
-    #poseBar { grid-column: 2; }
-    #modeBar { grid-column: 3; }
+    #morphWrap { grid-column: 1; }
+    #morphWrap[hidden] { display: none; }
+    #boneModeWrap { grid-column: 2; }
+    #poseBar { grid-column: 3; }
+    #modeBar { grid-column: 4; }
+    .cw:has(> #morphBtn[aria-pressed="true"]) { --edge1: #ffe58f; --edge2: #c98f1c; --face1: #3d2e0c; --face2: #1c1405; --btn-ink: #ffd96a; --glow: rgba(255,200,70,0.6); }
+    /* 手の形パネル(3Dビューの左下に浮かべる) */
+    #morphPanel {
+      position: absolute; left: 10px; bottom: 52px; z-index: 7;
+      width: min(280px, calc(100% - 20px));
+      padding: 10px 12px 8px;
+      border-radius: 12px;
+      background: linear-gradient(180deg, rgba(29,39,64,0.94), rgba(13,20,38,0.94));
+      border: 1px solid rgba(134,170,255,0.35);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.06);
+      color: var(--ink); font-size: 12px;
+    }
+    #morphPanel[hidden] { display: none; }
+    #morphPanel .mpHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; font-weight: 800; color: var(--gold); letter-spacing: 0.08em; }
+    #morphPanel .mpHead button { font: 700 11px/1 var(--font); color: var(--ink); background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); border-radius: 8px; padding: 6px 10px; touch-action: manipulation; }
+    .mpRow { display: grid; grid-template-columns: 72px minmax(0, 1fr) 40px; align-items: center; gap: 8px; height: 36px; }
+    .mpRow label { font-weight: 700; }
+    .mpRow output { text-align: right; font-variant-numeric: tabular-nums; color: var(--sub); }
+    .mpRow input[type=range] { width: 100%; accent-color: #4b9bff; touch-action: none; height: 28px; }
     .boneModeBtn { min-height: 40px; padding: 0 11px; font-size: 12px; --c: 8px; }
     .cw:has(> .boneModeBtn[aria-pressed="true"]) { --edge1: #ffe58f; --edge2: #c98f1c; --face1: #3d2e0c; --face2: #1c1405; --btn-ink: #ffd96a; --glow: rgba(255,200,70,0.6); }
     #timelineHead { display: flex; align-items: center; gap: 8px; height: 20px; padding: 0 2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -456,6 +477,7 @@
     <symbol id="i-quad" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7.6" height="7.6" rx="1.6"/><rect x="12.9" y="3.5" width="7.6" height="7.6" rx="1.6"/><rect x="3.5" y="12.9" width="7.6" height="7.6" rx="1.6"/><rect x="12.9" y="12.9" width="7.6" height="7.6" rx="1.6"/></symbol>
     <symbol id="i-single" viewBox="0 0 24 24"><path d="M3.5 8.5V5.2a1.7 1.7 0 011.7-1.7h3.3M15.5 3.5h3.3a1.7 1.7 0 011.7 1.7v3.3M20.5 15.5v3.3a1.7 1.7 0 01-1.7 1.7h-3.3M8.5 20.5H5.2a1.7 1.7 0 01-1.7-1.7v-3.3"/><circle cx="12" cy="12" r="3.2"/></symbol>
     <symbol id="i-bones" viewBox="0 0 24 24"><circle cx="6.5" cy="5.5" r="2.4"/><circle cx="17.5" cy="9" r="2.4"/><circle cx="9" cy="19" r="2.4"/><path d="M8.5 7l7.1 1.3M16.6 11.2L10.6 17M7 8l1.5 8.6"/></symbol>
+    <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 12.5V6.2a1.5 1.5 0 013 0v5M11 11V4.7a1.5 1.5 0 013 0V11M14 11V6a1.5 1.5 0 013 0v7.5c0 4.2-2.6 7-6.2 7-2.4 0-3.7-1.1-5-3.2l-2.3-3.7a1.5 1.5 0 012.5-1.6L8 14.5"/></symbol>
     <symbol id="i-chev" viewBox="0 0 24 24"><path d="M7 9.5l5-4.5 5 4.5M7 14.5l5 4.5 5-4.5"/></symbol>
   </svg>
 
@@ -503,6 +525,12 @@
       </div>
 
       <div id="viewOnlyBadge">観賞モード(ボーンなし)</div>
+      <!-- 手の形(シェイプキー)。モデルが手のシェイプキーを持つときだけ「手」ボタンで開く。
+           スライダーで0〜100%を混ぜる。値は「+◆」でポーズと一緒にキーフレームへ記録される -->
+      <div id="morphPanel" hidden>
+        <div class="mpHead"><span>手の形</span><button id="morphResetBtn" type="button">開く(0%)</button></div>
+        <div id="morphSliders"></div>
+      </div>
       <div id="status">タップでボーン選択・ドラッグで回転</div>
     </div>
 
@@ -533,6 +561,7 @@
       </div>
       <div id="timelineReadout">
         <!-- ボーン常時表示: ONにすると全ボーンの位置に丸い印と接続線を常に出し、タップの当たり判定も広げる -->
+        <span class="cw" id="morphWrap" hidden><button id="morphBtn" class="cut boneModeBtn" aria-pressed="false" title="手の形(握る・リラックス)" aria-label="手の形"><svg class="ic sm"><use href="#i-hand" /></svg><span>手</span></button></span>
         <span class="cw" id="boneModeWrap"><button id="boneModeBtn" class="cut boneModeBtn" aria-pressed="false" title="ボーンを常に表示(タップしやすくなります)" aria-label="ボーン常時表示"><svg class="ic sm"><use href="#i-bones" /></svg><span>ボーン</span></button></span>
         <div id="poseBar">
           <div class="selBox">

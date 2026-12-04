@@ -11,6 +11,7 @@
     # box_usa: ボーン・スキン入りのGLBを書き出す(アプリの📥で読み込める)
     python3 tools/tpose_rig.py box_usa path/to/box_usa.glb assets/box_usa_rigged.glb
     python3 tools/tpose_rig.py china path/to/china_rig.glb assets/china_rigged.glb
+    python3 tools/tpose_rig.py anime_boy path/to/anime_boy_3d_model.glb assets/anime_boy_rigged.glb
 
 以前の前処理は、三角形を3頂点の多数決でパーツへ丸ごと割り当てていたうえ、
 切れ目の位置とボーンの回転中心(関節)が一致していなかったため、関節を曲げると
@@ -62,14 +63,39 @@ PRESETS = {
         HEAD_ALL_X=True,
         JOINT_TEXTURE_UV=True,
     ),
+    # anime_boy: Tripo製・テクスチャなし(単色グレー)。1つのメッシュに3体入って
+    # いるため、KEEPで一番大きい正面向きの1体(元の座標で x<0.15, z>0.1 の範囲)
+    # だけを残す。関節カバー球・本体とも元のマテリアルと同じグレーで塗る
+    "anime_boy": dict(
+        KEEP=((-0.6, 0.15), (0.1, 0.35)),
+        SHOULDER_X=0.19, ELBOW_X=0.38, WRIST_X=0.50,
+        HIP_Y=0.95, KNEE_Y=0.62, ANKLE_Y=0.19,
+        SPINE_Y=1.08, CHEST_Y=1.20, NECK_Y=1.38, HEAD_Y=1.44,
+        NECK_HALF_W=0.08, ARM_MIN_Y=1.20, HIPS_Y=1.00,
+        HEAD_ALL_X=True,
+        COLOR=[204, 204, 204],
+        # 手の形のシェイプキー(モーフターゲット)。値は左手(+X)・Tポーズ・正規化後の座標。
+        # 手のひらは下向き(-Y)、指は+X方向、親指は+Z(前)側に出ている
+        HAND_MORPH=dict(
+            KNUCKLE_X=0.615,    # 指の付け根(ここから先の頂点を曲げる)
+            FINGER_Y=1.336,     # 指の中心線の高さ(曲げの基準)
+            FINGER_LEN=0.10,    # 指の長さ(付け根→指先)
+            THUMB_BASE=(0.56, 1.30, 0.0),  # 親指の付け根(回転の中心)
+            THUMB_Z=(0.004, 0.024),        # このzの範囲で親指の動きを0→100%に移す(手のひらとの境目をなめらかに)
+            # 名前: (指全体の曲げ角度[度], 親指の内側への回転[度], 親指の下向きの回転[度])
+            SHAPES={"HandGrip": (245, 80, 35), "HandRelax": (70, 22, 10)},
+        ),
+    ),
 }
 MARGIN = 0.02       # 子パーツを親側へはみ出させる重なり幅(曲げたときの隙間対策)
 ARM_DOWN_DEG = 80   # Tポーズの腕を肩中心に下げる角度(90°だと胴体にめり込むため少し開く)
 SKIN_COLOR = [217, 160, 102]  # 関節カバー球の色(初期のプリミティブ版と同じ肌色)
+MORPH_NAMES = []   # rigが作ったシェイプキーの名前(write_glbがモーフターゲットとして書き出す)
+BODY_COLOR = None             # テクスチャのないモデルの本体色(sRGB 0-255)。PRESETSのCOLORで設定
 
 
 # ---------- glbの読み込み ----------
-def load_glb(path):
+def load_glb(path, keep=None):
     f = open(path, "rb").read()
     jl = struct.unpack("<I", f[12:16])[0]
     j = json.loads(f[20:20 + jl])
@@ -84,9 +110,19 @@ def load_glb(path):
 
     P = acc(prim["attributes"]["POSITION"], np.float32, 3)
     N = acc(prim["attributes"]["NORMAL"], np.float32, 3)
-    U = acc(prim["attributes"]["TEXCOORD_0"], np.float32, 2)
+    # UVのないモデル(テクスチャなしの単色)は全頂点UV=(0,0)として扱う
+    U = acc(prim["attributes"]["TEXCOORD_0"], np.float32, 2) if "TEXCOORD_0" in prim["attributes"] else np.zeros((len(P), 2))
     ia = j["accessors"][prim["indices"]]
     I = acc(prim["indices"], np.uint32 if ia["componentType"] == 5125 else np.uint16, 1).astype(int).reshape(-1, 3)
+    if keep:
+        # 1つのメッシュに複数体のキャラクターが入っているモデルは、残す1体の
+        # 範囲(元の座標でのx・zの範囲)に3頂点とも入る三角形だけを残す
+        (x0, x1), (z0, z1) = keep
+        inside = (P[:, 0] > x0) & (P[:, 0] < x1) & (P[:, 2] > z0) & (P[:, 2] < z1)
+        I = I[inside[I].all(1)]
+        used = np.unique(I)
+        remap = -np.ones(len(P), int); remap[used] = np.arange(len(used))
+        P, N, U, I = P[used], N[used], U[used], remap[I]
     img = None
     if j.get("images"):
         bv = j["bufferViews"][j["images"][0]["bufferView"]]
@@ -126,9 +162,58 @@ def rot_z(deg):
 def mirror(p): return np.array([-p[0], p[1], p[2]])
 
 
+# ---------- 手の形のシェイプキー ----------
+# 指の付け根より先の頂点を、手のひら側(-Y)へ巻き込むように曲げる(ベンド変形)。
+# 付け根からの距離sの点は、半径R=指の長さ/曲げ角度の円弧に沿って角度s/Rだけ回る。
+# 中心線からの高さhはそのまま円弧の半径方向の厚みになるので、指の太さが保たれる。
+# 親指は付け根を中心に、手のひらの下(握った指の前)へ折りたたむように回す
+def hand_morph_positions(P, hm):
+    out = {}
+    ax = np.abs(P[:, 0])
+    sgn = np.where(P[:, 0] >= 0, 1.0, -1.0)
+    L = P.copy(); L[:, 0] = ax  # 右手は左手に鏡映して同じ計算をする
+    tb = np.array(hm["THUMB_BASE"])
+    z0, z1 = hm["THUMB_Z"]
+    tw = np.clip((L[:, 2] - z0) / (z1 - z0), 0, 1) * (L[:, 0] > tb[0])  # 親指らしさ(0〜1)
+    hand = L[:, 0] > tb[0] - 0.06
+    for name, (bend_deg, thumb_in, thumb_down) in hm["SHAPES"].items():
+        Q = L.copy()
+        # 指
+        th_tot = math.radians(bend_deg)
+        R = hm["FINGER_LEN"] / th_tot
+        s_ = np.clip(L[:, 0] - hm["KNUCKLE_X"], 0, None)
+        h = L[:, 1] - hm["FINGER_Y"]
+        th = s_ / R
+        fx = hm["KNUCKLE_X"] + (R + h) * np.sin(th)
+        fy = hm["FINGER_Y"] - R + (R + h) * np.cos(th)
+        fm = (s_ > 0) & (tw < 1) & hand
+        Q[fm, 0] = np.where(s_[fm] > 0, fx[fm], Q[fm, 0])
+        Q[fm, 1] = np.where(s_[fm] > 0, fy[fm], Q[fm, 1])
+        # 親指: Y軸まわりに内側(-Z)へ、続いて付け根を通るX軸まわりに下へ回す
+        a, b_ = math.radians(thumb_in), math.radians(-thumb_down)
+        Ry = np.array([[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]])
+        Rx = np.array([[1, 0, 0], [0, math.cos(b_), -math.sin(b_)], [0, math.sin(b_), math.cos(b_)]])
+        T_ = (L - tb) @ Ry.T @ Rx.T + tb
+        w = tw[:, None]
+        Q = Q * (1 - w) + T_ * w
+        Q[~hand] = L[~hand]
+        Q[:, 0] *= sgn
+        out[name] = Q
+    return out
+
+
 def rig(src, c):
-    P, N, U, I, img = load_glb(src)
+    P, N, U, I, img = load_glb(src, c.get("KEEP"))
     V = np.hstack([P, N, U])  # 1頂点 = [x,y,z, nx,ny,nz, u,v]
+    # シェイプキーのあるモデルは、各シェイプの頂点位置を列として後ろに足す
+    # ([x,y,z, nx,ny,nz, u,v, x1,y1,z1, x2,y2,z2, ...])。三角形を関節の平面で切る
+    # ときも同じ割合で補間されるので、切断後の頂点にも正しいシェイプが付く
+    global MORPH_NAMES
+    morph_names = MORPH_NAMES = []
+    if "HAND_MORPH" in c:
+        mp = hand_morph_positions(P, c["HAND_MORPH"])
+        morph_names = MORPH_NAMES = list(mp.keys())
+        V = np.hstack([V] + [mp[k] for k in morph_names])
     TRIS = [V[t] for t in I]
 
     # ---------- 断面から関節の中心を測る ----------
@@ -231,6 +316,9 @@ def rig(src, c):
             for tri in parts[side + seg]:
                 tri[:, :3] = (tri[:, :3] - S) @ Rm.T + S
                 tri[:, 3:6] = tri[:, 3:6] @ Rm.T
+                for k in range(len(morph_names)):
+                    o = 8 + 3 * k
+                    tri[:, o:o + 3] = (tri[:, o:o + 3] - S) @ Rm.T + S
     elbow_rest = (elbow - shoulder) @ R_L.T + shoulder
     wrist_rest = (wrist - shoulder) @ R_L.T + shoulder
 
@@ -280,7 +368,7 @@ PARENT = {
 
 
 def part_arrays(tris):
-    arr = np.array(tris).reshape(-1, 8) if tris else np.zeros((0, 8))
+    arr = np.array(tris).reshape(-1, tris[0].shape[1]) if tris else np.zeros((0, 8 + 3 * len(MORPH_NAMES)))
     arr[:, 3:6] /= np.maximum(np.linalg.norm(arr[:, 3:6], axis=1, keepdims=True), 1e-9)
     return arr
 
@@ -329,6 +417,7 @@ def write_glb(parts, joints, bone_world, img, out_path, name):
     bidx = {b: i for i, b in enumerate(bones)}
     # 身体パーツ: パーツごとに頂点を重複除去してインデックス化
     pos, nrm, uv, jnt, idx = [], [], [], [], []
+    mpos = [[] for _ in MORPH_NAMES]
     for pname, tris in parts.items():
         arr = part_arrays(tris)
         key = {}
@@ -337,6 +426,8 @@ def write_glb(parts, joints, bone_world, img, out_path, name):
             if k not in key:
                 key[k] = len(pos)
                 pos.append(row[:3]); nrm.append(row[3:6]); uv.append(row[6:8]); jnt.append(bidx[pname])
+                for mk in range(len(MORPH_NAMES)):
+                    mpos[mk].append(row[8 + 3 * mk:11 + 3 * mk])
             idx.append(key[k])
     # 関節カバー球(テクスチャなしの肌色マテリアル、別プリミティブ)
     # (JOINT_TEXTURE_UVのモデルは、本体と同じテクスチャの1点の色で塗る)
@@ -366,7 +457,37 @@ def write_glb(parts, joints, bone_world, img, out_path, name):
         accs.append(a)
         return len(accs) - 1
 
-    def prim(P_, N_, J_, I_, U_=None, material=0):
+    def smooth_normals(P_, I_):
+        """同じ位置の頂点をまとめて、面積で重み付けした面法線の平均を頂点法線にする"""
+        P_ = np.asarray(P_); T_ = np.asarray(I_).reshape(-1, 3)
+        _, inv = np.unique(np.round(P_, 5), axis=0, return_inverse=True)
+        inv = inv.ravel()
+        fn = np.cross(P_[T_[:, 1]] - P_[T_[:, 0]], P_[T_[:, 2]] - P_[T_[:, 0]])
+        acc_ = np.zeros((inv.max() + 1, 3))
+        for k in range(3):
+            np.add.at(acc_, inv[T_[:, k]], fn)
+        n_ = acc_[inv]
+        return n_ / np.maximum(np.linalg.norm(n_, axis=1, keepdims=True), 1e-12)
+
+    def morph_targets(P_, I_, M_):
+        """シェイプキー: 位置と法線の差分(動かない頂点の差分は0)"""
+        if not MORPH_NAMES:
+            return None
+        P_ = np.asarray(P_, float)
+        out_ = []
+        nb = smooth_normals(P_, I_) if len(P_) else None
+        for k in range(len(MORPH_NAMES)):
+            Pm = np.asarray(M_[k], float) if M_ is not None else P_
+            dP = Pm - P_
+            moved = np.linalg.norm(dP, axis=1) > 1e-7
+            dN = np.zeros_like(P_)
+            if moved.any():
+                dN[moved] = (smooth_normals(Pm, I_) - nb)[moved]
+            out_.append({"POSITION": add(dP.astype(np.float32), 5126, "VEC3", 34962, True),
+                         "NORMAL": add(dN.astype(np.float32), 5126, "VEC3", 34962)})
+        return out_
+
+    def prim(P_, N_, J_, I_, U_=None, material=0, M_=None):
         J4 = np.zeros((len(J_), 4), np.uint8); J4[:, 0] = J_
         W4 = np.zeros((len(J_), 4), np.float32); W4[:, 0] = 1
         attrs = {
@@ -377,9 +498,13 @@ def write_glb(parts, joints, bone_world, img, out_path, name):
         }
         if U_ is not None:
             attrs["TEXCOORD_0"] = add(np.asarray(U_, np.float32), 5126, "VEC2", 34962)
-        return {"attributes": attrs, "indices": add(np.asarray(I_, np.uint32), 5125, "SCALAR", 34963), "material": material}
+        p_ = {"attributes": attrs, "indices": add(np.asarray(I_, np.uint32), 5125, "SCALAR", 34963), "material": material}
+        t_ = morph_targets(P_, I_, M_)
+        if t_:
+            p_["targets"] = t_  # glTFでは同じメッシュの全プリミティブが同じ数のシェイプを持つ必要がある(関節球は差分0)
+        return p_
 
-    prims = [prim(pos, nrm, jnt, idx, uv, 0), prim(spos, snrm, sjnt, sidx, suv, 0) if sphere_uv else prim(spos, snrm, sjnt, sidx, None, 1)]
+    prims = [prim(pos, nrm, jnt, idx, uv, 0, mpos), prim(spos, snrm, sjnt, sidx, suv, 0) if sphere_uv else prim(spos, snrm, sjnt, sidx, None, 1)]
     # inverseBindMatrices: 全ボーンが回転なしなので「ワールド位置の逆平行移動」になる(列優先)
     ibm = np.zeros((len(bones), 16), np.float32)
     for i, b in enumerate(bones):
@@ -410,10 +535,10 @@ def write_glb(parts, joints, bone_world, img, out_path, name):
         "scene": 0,
         "scenes": [{"name": "Scene", "nodes": [0, 1 + bidx["Hips"]]}],
         "nodes": nodes,
-        "meshes": [{"name": name, "primitives": prims}],
+        "meshes": [{"name": name, "primitives": prims} | ({"weights": [0] * len(MORPH_NAMES), "extras": {"targetNames": MORPH_NAMES}} if MORPH_NAMES else {})],
         "skins": [{"name": "Armature", "joints": [1 + i for i in range(len(bones))], "skeleton": 1 + bidx["Hips"], "inverseBindMatrices": ibm_acc}],
         "materials": [
-            {"name": "body", "pbrMetallicRoughness": ({"baseColorTexture": {"index": 0}} if img else {}) | {"metallicFactor": 0, "roughnessFactor": 0.9}},
+            {"name": "body", "pbrMetallicRoughness": ({"baseColorTexture": {"index": 0}} if img else {"baseColorFactor": [srgb_to_lin(x) for x in BODY_COLOR] + [1]} if BODY_COLOR else {}) | {"metallicFactor": 0, "roughnessFactor": 0.9 if img else 0.55}},
             {"name": "joint", "pbrMetallicRoughness": {"baseColorFactor": [srgb_to_lin(x) for x in SKIN_COLOR] + [1], "metallicFactor": 0, "roughnessFactor": 0.6}},
         ],
         "accessors": accs,
@@ -446,5 +571,7 @@ if __name__ == "__main__":
             write_glb(parts, joints, bone_world, img, sys.argv[2], "boxer")
     else:
         src, out = sys.argv[2], sys.argv[3]
+        if "COLOR" in PRESETS[model]:
+            SKIN_COLOR = BODY_COLOR = PRESETS[model]["COLOR"]
         parts, joints, bone_world, img = rig(src, PRESETS[model])
         write_glb(parts, joints, bone_world, img, out, model)
