@@ -221,6 +221,35 @@
       backdrop-filter: blur(10px);
     }
     #settingsMenu.open { display: flex; }
+    #ikMenu {
+      position: absolute;
+      top: max(66px, calc(env(safe-area-inset-top) + 58px));
+      right: 10px;
+      width: min(90%, 320px);
+      z-index: 10;
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      background: linear-gradient(180deg, rgba(20,30,52,0.96), rgba(9,14,28,0.97));
+      border: 1px solid var(--hair);
+      border-radius: 16px;
+      padding: 12px;
+      font-size: 12px;
+      box-shadow: 0 14px 34px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.07);
+      -webkit-backdrop-filter: blur(10px);
+      backdrop-filter: blur(10px);
+    }
+    #ikMenu.open { display: flex; }
+    #ikMenu .menuSection { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--gold); font-size: 11px; letter-spacing: 0.14em; }
+    #ikMenu .menuSection::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(255,207,74,0.4), transparent); }
+    .ikSeg { display: flex; flex: 0 0 auto; border: 1px solid rgba(134,170,255,0.35); border-radius: 10px; overflow: hidden; }
+    .ikSeg button { min-width: 64px; height: 36px; border: 0; background: #0d1426; color: var(--sub); font: 700 11px/1 var(--font); letter-spacing: 0.04em; padding: 0 8px; }
+    .ikSeg button + button { border-left: 1px solid rgba(134,170,255,0.25); }
+    .ikSeg button.on { background: linear-gradient(180deg, #ffd25a, #c98f1c); color: #1c1405; }
+    .ikSeg button:disabled { opacity: 0.35; }
+    .ikHint { font-size: 10px; color: var(--sub); line-height: 1.5; }
+    .ikHudBtn span { font: 800 15px/1 var(--font); letter-spacing: 0.04em; }
+    .cw:has(> .ikHudBtn[aria-pressed="true"]) { --edge1: #ffe58f; --edge2: #c98f1c; --face1: #3d2e0c; --face2: #1c1405; --btn-ink: #ffd96a; --glow: rgba(255,200,70,0.6); }
     #settingsMenu .menuSection { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--gold); font-size: 11px; letter-spacing: 0.14em; }
     #settingsMenu .menuSection::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(255,207,74,0.4), transparent); }
     .setRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; color: var(--ink); font-weight: 700; }
@@ -498,6 +527,7 @@
           <div id="boneInfo">選択中のボーン<br /><span id="selectedBoneLabel">なし</span></div>
           <!-- 表示切替: 4画面(TOP/FRONT/LEFT/FREE)と1画面(FREE CAMERAのみ) -->
           <span class="cw"><button id="layoutBtn" class="cut hudBtn" title="表示切替(4画面 / 1画面)" aria-label="表示切替"><svg class="ic" id="layoutIcon"><use href="#i-single" /></svg></button></span>
+          <span class="cw"><button id="ikBtn" class="cut hudBtn ikHudBtn" aria-pressed="false" title="IK / FK 切り替え(腕・脚)" aria-label="IK / FK 切り替え"><span>FK</span></button></span>
           <span class="cw"><button id="settingsBtn" class="cut hudBtn" title="設定(地面)" aria-label="設定"><svg class="ic"><use href="#i-gear" /></svg></button></span>
           <span class="cw"><button id="fileMenuBtn" class="cut hudBtn" title="ファイル(モデル・モーションの読み込みと書き出し)" aria-label="ファイル"><svg class="ic"><use href="#i-menu" /></svg></button></span>
         </div>
@@ -532,6 +562,12 @@
         <label class="setRow"><span>地面制約(Ground Constraint)<small>モデルが地面より下に潜らない</small></span><input type="checkbox" id="groundEnabled" class="switch"></label>
         <label class="setRow"><span>地面の高さ(Ground Height)<small>ワールド座標のY</small></span><input type="number" id="groundHeight" step="0.05" inputmode="decimal"></label>
         <label class="setRow"><span>地面を表示(Ground Plane)<small>半透明の面とグリッド</small></span><input type="checkbox" id="groundVisible" class="switch"></label>
+      </div>
+      <!-- IK / FK 切り替え(右上のFK/IKボタンで開閉)。腕・脚ごとに独立して切り替える -->
+      <div id="ikMenu">
+        <div class="menuSection">IK / FK(腕・脚)</div>
+        <div id="ikRows"></div>
+        <div class="ikHint">IK MODE: オレンジの■(ターゲット)をドラッグすると手足が追従します。紫の●(ポール)で肘・膝の向きを変えられます。手首・足首の向きはリングで回せます。</div>
       </div>
       <div id="viewOnlyBadge">観賞モード(ボーンなし)</div>
       <!-- 手の形(シェイプキー)。モデルが手のシェイプキーを持つときだけ「手」ボタンで開く。
