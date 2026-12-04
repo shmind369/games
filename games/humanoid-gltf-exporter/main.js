@@ -2624,8 +2624,11 @@ updateDeleteKeyframeBtnState(); // 初期状態ではキーフレーム未選択
 // ボクサーのパーツ読み込み(fetch)と並行させると、後から届いたボクサーの
 // パーツが差し替え後のモデルに混ざってしまうため、指定があるときは
 // ボクサーを読み込まない(読み込みに失敗した場合だけボクサーに戻す)
-const initialModelName = new URLSearchParams(location.search).get("model");
-if (initialModelName && /^[\w-]+$/.test(initialModelName)) {
+// 初期表示のモデルはanime_boy(assets/anime_boy_rigged.glb)。?model=<名前>で別のモデル、
+// ?model=boxerで従来の内蔵ボクサーモデルを開く
+const DEFAULT_MODEL = "anime_boy";
+const initialModelName = new URLSearchParams(location.search).get("model") || DEFAULT_MODEL;
+if (initialModelName !== "boxer" && /^[\w-]+$/.test(initialModelName)) {
   const url = `./assets/${initialModelName}_rigged.glb`;
   statusEl.textContent = `「${initialModelName}」を読み込み中...`;
   fetch(url)
@@ -2648,7 +2651,7 @@ if (initialModelName && /^[\w-]+$/.test(initialModelName)) {
     .then(() => resolveInitialModelReady())
     .finally(() => setTimeout(() => { statusEl.textContent = defaultStatusText(); }, 3000));
 } else {
-  loadBoxerModel(); // 初期表示は従来通りボクサーモデル
+  loadBoxerModel(); // ?model=boxer のときは内蔵のボクサーモデル
   resolveInitialModelReady();
 }
 
