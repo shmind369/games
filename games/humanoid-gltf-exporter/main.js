@@ -293,7 +293,14 @@ root.name = "Humanoid";
 // (常にワールド原点基準のモデル)に一切影響しない
 const modelTransform = new THREE.Group();
 modelTransform.name = "ModelTransform";
-modelTransform.add(root);
+// Ground Constraint(地面制約)の補正専用のグループ。modelTransformとrootの間に挟み、
+// このpositionのyだけを「モデルが地面より下に潜った分」だけ持ち上げる。
+// キーフレームや編集中の位置(modelTransform.position)、ボーンの回転には一切触れず、
+// 描画直前に毎フレーム計算し直す(→後述「Ground Constraint」)
+const groundAdjust = new THREE.Group();
+groundAdjust.name = "GroundAdjust";
+groundAdjust.add(root);
+modelTransform.add(groundAdjust);
 scene.add(modelTransform);
 
 // GLBインポート機能の追加により、root配下のボーン・メッシュは
@@ -304,6 +311,124 @@ let allBones = [];
 let skeleton = null;
 let boneNameToBone = {};
 let allMeshes = []; // タップ選択のレイキャスト対象(ポーズエディタ用。現状は後方互換のため保持)
+
+// ---------- Ground Constraint(地面制約) ----------
+// モデルの最下部(ワールド座標)が地面(groundSettings.height、既定 Y=0)より下に
+// 入らないよう、描画直前にgroundAdjust.position.yで持ち上げる。
+// ・元データ(キーフレームのpose/modelPosition、編集中のmodelTransform.position、
+//   ボーンの回転)は書き換えない。補正は表示用のgroundAdjustだけが持つ
+// ・最下部は、ポーズ後(スキニング後)・シェイプキー適用後の実際の頂点位置から求める
+//   (three.jsのスキニングと同じ式 world = W·B⁻¹·Σ wᵢ·(boneᵢ.matrixWorld·boneInverseᵢ)·B·p を
+//   Y成分だけCPUで計算する)。補正量は「補正なしの最下部」だけから決まるので、
+//   前のフレームの補正が次のフレームに影響せず、接地中にガタガタ振動しない
+// ・OFFのときは補正量0(groundAdjustは単位変換)で、従来とまったく同じ表示になる
+const GROUND_STORE_KEY = "humanoid-gltf-exporter.ground";
+const groundSettings = { enabled: true, height: 0, visible: true };
+try {
+  const saved = JSON.parse(localStorage.getItem(GROUND_STORE_KEY) || "null");
+  if (saved) {
+    if (typeof saved.enabled === "boolean") groundSettings.enabled = saved.enabled;
+    if (Number.isFinite(saved.height)) groundSettings.height = saved.height;
+    if (typeof saved.visible === "boolean") groundSettings.visible = saved.visible;
+  }
+} catch (e) { /* 保存できない環境では既定値のまま */ }
+function saveGroundSettings() {
+  try { localStorage.setItem(GROUND_STORE_KEY, JSON.stringify(groundSettings)); } catch (e) { /* 動作には影響しない */ }
+}
+
+// 地面の表示: 半透明の面(下からも見える)。既存のグリッドも地面の高さへ一緒に動かす
+const groundPlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(10, 10),
+  new THREE.MeshBasicMaterial({ color: 0x2f7fa8, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide })
+);
+groundPlane.rotation.x = -Math.PI / 2;
+groundPlane.renderOrder = -1;
+groundPlane.name = "GroundPlane";
+scene.add(groundPlane);
+function updateGroundVisual() {
+  groundPlane.position.y = groundSettings.height - 0.001; // グリッド線と重なってちらつかないよう、わずかに下げる
+  grid.position.y = groundSettings.height;
+  groundPlane.visible = groundSettings.visible;
+}
+updateGroundVisual();
+
+let groundBottomRel = null; // 「補正なしの最下部Y − modelTransform.position.y」(ドラッグ移動の制限に使う)
+const _gm = new THREE.Matrix4(), _gBind = new THREE.Matrix4();
+// 補正なし(groundAdjust無し)の状態での、モデル全体の最下部のワールドY。メッシュが無ければnull
+function computeModelBottomY() {
+  modelTransform.updateMatrixWorld(true);
+  const adj = groundAdjust.position.y;
+  let minY = Infinity;
+  for (const mesh of allMeshes) {
+    if (!mesh.visible || !mesh.geometry) continue;
+    const g = mesh.geometry;
+    const pos = g.attributes.position;
+    if (!pos) continue;
+    const n = pos.count;
+    const P = pos.array, stride = pos.isInterleavedBufferAttribute ? pos.data.stride : 3, off = pos.isInterleavedBufferAttribute ? pos.offset : 0;
+    // シェイプキー(相対モーフ)の寄与
+    const infl = mesh.morphTargetInfluences, morphPos = g.morphAttributes && g.morphAttributes.position;
+    const morphs = [];
+    if (infl && morphPos) {
+      for (let k = 0; k < morphPos.length; k++) if (infl[k] !== 0) morphs.push([morphPos[k].array, infl[k], g.morphTargetsRelative]);
+    }
+    const px = (i) => P[i * stride + off], py = (i) => P[i * stride + off + 1], pz = (i) => P[i * stride + off + 2];
+    if (mesh.isSkinnedMesh && mesh.skeleton) {
+      const sk = mesh.skeleton;
+      // 各ボーンについて A = W·B⁻¹·bone.matrixWorld·boneInverse·B の2行目(Y)だけを用意する
+      const rows = new Float32Array(sk.bones.length * 4);
+      _gBind.copy(mesh.bindMatrix);
+      for (let b = 0; b < sk.bones.length; b++) {
+        const bone = sk.bones[b];
+        _gm.multiplyMatrices(bone ? bone.matrixWorld : _gm.identity(), sk.boneInverses[b]);
+        _gm.premultiply(mesh.bindMatrixInverse).premultiply(mesh.matrixWorld).multiply(_gBind);
+        const e = _gm.elements;
+        rows[b * 4] = e[1]; rows[b * 4 + 1] = e[5]; rows[b * 4 + 2] = e[9]; rows[b * 4 + 3] = e[13];
+      }
+      const si = g.attributes.skinIndex.array, sw = g.attributes.skinWeight.array;
+      for (let i = 0; i < n; i++) {
+        let x = px(i), y = py(i), z = pz(i);
+        for (const [mp, w, rel] of morphs) {
+          if (rel) { x += mp[i * 3] * w; y += mp[i * 3 + 1] * w; z += mp[i * 3 + 2] * w; }
+          else { x += (mp[i * 3] - px(i)) * w; y += (mp[i * 3 + 1] - py(i)) * w; z += (mp[i * 3 + 2] - pz(i)) * w; }
+        }
+        let wy = 0;
+        for (let k = 0; k < 4; k++) {
+          const w = sw[i * 4 + k];
+          if (w === 0) continue;
+          const r = si[i * 4 + k] * 4;
+          wy += w * (rows[r] * x + rows[r + 1] * y + rows[r + 2] * z + rows[r + 3]);
+        }
+        if (wy < minY) minY = wy;
+      }
+    } else {
+      const e = mesh.matrixWorld.elements;
+      for (let i = 0; i < n; i++) {
+        const wy = e[1] * px(i) + e[5] * py(i) + e[9] * pz(i) + e[13];
+        if (wy < minY) minY = wy;
+      }
+    }
+  }
+  return Number.isFinite(minY) ? minY - adj : null;
+}
+
+// 描画直前・ドラッグ中に呼ぶ。補正量だけを計算してgroundAdjustへ入れる
+function applyGroundConstraint() {
+  let lift = 0;
+  if (groundSettings.enabled) {
+    const bottom = computeModelBottomY();
+    if (bottom !== null) {
+      groundBottomRel = bottom - modelTransform.position.y;
+      if (bottom < groundSettings.height) lift = groundSettings.height - bottom;
+    }
+  } else {
+    groundBottomRel = null;
+  }
+  if (groundAdjust.position.y !== lift) {
+    groundAdjust.position.y = lift;
+    groundAdjust.updateMatrixWorld(true);
+  }
+}
 
 // ---------- 各部位メッシュをSkinnedMeshとして構築 ----------
 // ジオメトリの頂点はワールド座標(レストポーズでの実際の位置)で直接配置し、
@@ -1432,6 +1557,13 @@ function onPointerMoveModel(evt) {
   const dy = evt.clientY - modelDrag.startClientY;
   const worldDelta = screenDeltaToWorld(modelDrag.key, dx, dy, modelDrag.startPosition);
   modelTransform.position.copy(modelDrag.startPosition).add(worldDelta);
+  // Ground Constraint: 手で下へ動かしたときは地面で止める(地面より下へ動かした分を
+  // 表示だけで持ち上げると、上へ戻すときに「沈めた分」動かしても反応しない区間が
+  // できるため、編集中の位置そのものを地面の高さで止める。キーフレームには触れない)
+  if (groundSettings.enabled && groundBottomRel !== null) {
+    const minY = groundSettings.height - groundBottomRel;
+    if (modelTransform.position.y < minY) modelTransform.position.y = minY;
+  }
 }
 
 function onPointerUpModel() {
@@ -2512,6 +2644,47 @@ document.addEventListener("pointerdown", (evt) => {
   closeFileMenu();
 }, true);
 
+// ---------- 設定メニュー(右上の⚙ボタン): Ground Constraint ----------
+const settingsBtn = document.getElementById("settingsBtn");
+const settingsMenuEl = document.getElementById("settingsMenu");
+const groundEnabledEl = document.getElementById("groundEnabled");
+const groundHeightEl = document.getElementById("groundHeight");
+const groundVisibleEl = document.getElementById("groundVisible");
+function closeSettingsMenu() {
+  settingsMenuEl.classList.remove("open");
+  settingsBtn.classList.remove("active");
+}
+settingsBtn.addEventListener("click", () => {
+  settingsMenuEl.classList.toggle("open");
+  settingsBtn.classList.toggle("active", settingsMenuEl.classList.contains("open"));
+  if (settingsMenuEl.classList.contains("open")) closeFileMenu();
+});
+fileMenuBtn.addEventListener("click", () => { if (fileMenuEl.classList.contains("open")) closeSettingsMenu(); });
+document.addEventListener("pointerdown", (evt) => {
+  if (!settingsMenuEl.classList.contains("open")) return;
+  if (settingsMenuEl.contains(evt.target) || settingsBtn.contains(evt.target)) return;
+  closeSettingsMenu();
+}, true);
+function syncGroundUI() {
+  groundEnabledEl.checked = groundSettings.enabled;
+  groundHeightEl.value = String(groundSettings.height);
+  groundVisibleEl.checked = groundSettings.visible;
+}
+function setGroundSettings(patch) {
+  Object.assign(groundSettings, patch);
+  saveGroundSettings();
+  updateGroundVisual();
+  applyGroundConstraint();
+  syncGroundUI();
+}
+groundEnabledEl.addEventListener("change", () => setGroundSettings({ enabled: groundEnabledEl.checked }));
+groundVisibleEl.addEventListener("change", () => setGroundSettings({ visible: groundVisibleEl.checked }));
+groundHeightEl.addEventListener("change", () => {
+  const v = parseFloat(groundHeightEl.value);
+  setGroundSettings({ height: Number.isFinite(v) ? Math.max(-5, Math.min(5, v)) : 0 });
+});
+syncGroundUI();
+
 animLoadBtn.addEventListener("click", () => {
   closeFileMenu();
   const anim = animations.find((a) => a.name === animSelectEl.value);
@@ -2747,6 +2920,7 @@ function render() {
     applyPoseAtTime(currentTime);
   }
 
+  applyGroundConstraint(); // ポーズ・位置が決まったあと、ギズモ・ボーン表示・描画の前に地面の補正を入れる
   updateGizmoTransform();
   updateBoneDisplay();
   controls.update();
@@ -2781,6 +2955,16 @@ window.__exportGLTF = () => new Promise((resolve, reject) => {
 });
 
 // ---------- GLBインポート/モデル差し替えのテスト/デバッグ用フック ----------
+// Ground Constraintのテスト/デバッグ用フック
+window.__ground = {
+  get settings() { return { ...groundSettings }; },
+  set: (patch) => setGroundSettings(patch),
+  getLift: () => groundAdjust.position.y,
+  getRawBottom: () => computeModelBottomY(),
+  // 補正後(表示)の最下部のワールドY
+  getDisplayedBottom: () => { const b = computeModelBottomY(); return b === null ? null : b + groundAdjust.position.y; },
+  apply: () => applyGroundConstraint(),
+};
 window.__model = {
   getBoneNames: () => allBones.map((b) => b.name),
   getBoneCount: () => allBones.length,
