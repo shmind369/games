@@ -111,6 +111,68 @@ function subdivide(g, maxLen, maxVerts = 300000) {
   return ng;
 }
 
+// ---------- ナンバープレートの描き替え・凹ませる場所の判定 ----------
+const PLATE_TEXT = "123-456"; // 好きな数字に変えられる
+// テクスチャ(2048x2048)上のナンバープレートの位置と文字の向き(rot: 90=時計回り / -90=反時計回り)
+const PLATES = [
+  { x: 832, y: 12, w: 41, h: 90, rot: 90 },
+  { x: 1990, y: 642, w: 46, h: 98, rot: -90 },
+];
+
+function paintPlates(ctx) {
+  for (const pl of PLATES) {
+    ctx.save();
+    ctx.beginPath(); ctx.rect(pl.x, pl.y, pl.w, pl.h); ctx.clip();
+    ctx.fillStyle = "#103a9c"; ctx.fillRect(pl.x, pl.y, pl.w, pl.h);
+    ctx.strokeStyle = "#e9edf5"; ctx.lineWidth = 2; ctx.strokeRect(pl.x + 1.5, pl.y + 1.5, pl.w - 3, pl.h - 3);
+    ctx.translate(pl.x + pl.w / 2, pl.y + pl.h / 2);
+    ctx.rotate((pl.rot * Math.PI) / 180);
+    const len = Math.max(pl.w, pl.h) - (pl.rot > 0 ? 20 : 10), thick = Math.min(pl.w, pl.h) - 12;
+    ctx.fillStyle = "#ffcc33"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = `bold ${Math.floor(thick)}px "Arial Narrow", Arial, sans-serif`;
+    const tw = ctx.measureText(PLATE_TEXT).width;
+    if (tw > len) ctx.font = `bold ${Math.floor(thick * len / tw)}px "Arial Narrow", Arial, sans-serif`;
+    ctx.fillText(PLATE_TEXT, pl.rot > 0 ? -3 : 0, 1);
+    ctx.restore();
+  }
+}
+
+// テクスチャの色から、頂点ごとの「凹みやすさ」を決める(青い塗装=1、ガラス・タイヤ・ホイール・黒い部分=0)
+function makeDentWeights(mesh, g, group, groupCount) {
+  const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+  const img = mat.map && mat.map.image;
+  const n = g.attributes.position.count, w = new Float32Array(n).fill(1);
+  if (!img || !g.attributes.uv) return w;
+  const W = img.width, H = img.height;
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0);
+  if (W === 2048 && H === 2048) paintPlates(ctx); // ナンバープレートを描き替え
+  const tex = new THREE.CanvasTexture(cv);
+  tex.flipY = mat.map.flipY; tex.colorSpace = mat.map.colorSpace; tex.wrapS = mat.map.wrapS; tex.wrapT = mat.map.wrapT;
+  tex.anisotropy = mat.map.anisotropy; tex.needsUpdate = true;
+  mat.map = tex; mat.needsUpdate = true;
+  const px = ctx.getImageData(0, 0, W, H).data;
+  const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const at = (x, y) => {
+    x = Math.min(W - 1, Math.max(0, Math.round(x))); y = Math.min(H - 1, Math.max(0, Math.round(y)));
+    const o = (y * W + x) * 4, r = px[o] / 255, gg = px[o + 1] / 255, b = px[o + 2] / 255;
+    const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+    const sat = mx > 0 ? (mx - mn) / mx : 0;
+    return sm(0.5, 0.68, sat) * sm(0.1, 0.2, mx); // 彩度が高く暗すぎない=塗装
+  };
+  const uv = g.attributes.uv, flip = mat.map.flipY ? 1 : 0, o = 3;
+  for (let i = 0; i < n; i++) {
+    const x = uv.getX(i) * W, y = (flip ? 1 - uv.getY(i) : uv.getY(i)) * H;
+    w[i] = (at(x, y) + at(x + o, y) + at(x - o, y) + at(x, y + o) + at(x, y - o)) / 5;
+  }
+  // 継ぎ目で分かれた頂点は同じ値(最小)にそろえ、すき間ができないようにする
+  const mn = new Float32Array(groupCount).fill(1);
+  for (let i = 0; i < n; i++) mn[group[i]] = Math.min(mn[group[i]], w[i]);
+  for (let i = 0; i < n; i++) w[i] = mn[group[i]] < 0.15 ? 0 : mn[group[i]];
+  return w;
+}
+
 // 変形できるように、位置を Float32 にそろえ(量子化されていることがあるため)、元の形・頂点カラーを用意する
 function prepareMesh(mesh) {
   let g = mesh.geometry;
@@ -139,7 +201,10 @@ function prepareMesh(mesh) {
     if (!key.has(k)) key.set(k, key.size);
     group[i] = key.get(k);
   }
+  const weight = makeDentWeights(mesh, g, group, key.size);
+  if (location.search.includes("weights")) { const c = g.attributes.color; for (let i = 0; i < weight.length; i++) c.setXYZ(i, weight[i], weight[i], weight[i]); }
   mesh.userData.dent = {
+    weight, // 0=凹まない(ガラス・タイヤなど) 〜 1=凹む(塗装ボディ)
     original: new Float32Array(pos.array), // 元の形(リセット・深さの上限に使う)
     originalNormal: new Float32Array(g.attributes.normal.array),
     depth: new Float32Array(pos.count), // 頂点ごとの凹みの深さ
@@ -174,6 +239,7 @@ let dentCount = 0;
 function dentAt(hit, rayDir) {
   const mesh = hit.object, g = mesh.geometry, d = mesh.userData.dent;
   if (!d) return;
+  if ((d.weight[hit.face.a] + d.weight[hit.face.b] + d.weight[hit.face.c]) / 3 < 0.5) { shake = 0.004; return; } // ガラス・タイヤは凹まない
   const pos = g.attributes.position, col = g.attributes.color;
   // 叩いた点と方向をメッシュのローカル座標へ
   const inv = new THREE.Matrix4().copy(mesh.matrixWorld).invert();
@@ -200,9 +266,9 @@ function dentAt(hit, rayDir) {
     if (nx * faceN.x + ny * faceN.y + nz * faceN.z < -0.2) continue;
     const t = dist / R;
     const fall = (1 - t * t) * (1 - t * t); // 中心が深く、縁はなめらかに0へ
-    let amount = depth * fall;
+    let amount = depth * fall * d.weight[i];
     if (d.depth[i] + amount > maxDepth) amount = Math.max(0, maxDepth - d.depth[i]);
-    if (amount <= 0) continue;
+    if (amount <= 1e-9) continue;
     d.depth[i] += amount;
     pos.setXYZ(i, v.x + push.x * amount, v.y + push.y * amount, v.z + push.z * amount);
     // 凹んだところほど少し暗く(塗装の陰り)
