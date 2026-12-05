@@ -6,6 +6,9 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const ASSET = 'assets/', STORE = 'monstergen.codex.v1';
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
+  // (touch-action: manipulation in the CSS already turns off double-tap zoom, so fast repeated taps still reach the buttons)
+  document.addEventListener('dblclick', e => { if (!/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) e.preventDefault(); }, { passive: false });
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const pad = n => String(n).padStart(5, '0');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -335,7 +338,7 @@
         `</div><p class="note">骨格ごとにボーンと動きが別々に用意されています。パーツは共通のライブラリから、骨格に合わせて自動配置されます。</p></div>`;
     } else if (tab === 'PARTS') {
       catsOfRig().forEach(c => {
-        h += `<div class="sec"><h2>${esc(c.label)}<span class="n">${M.parts[c.id].filter(p => p.id !== 'none').length}種</span><button class="mini" data-roll="${c.id}" aria-label="${esc(c.label)}をランダムに">🎲</button></h2><div class="opts">` +
+        h += `<div class="sec"><h2>${esc(c.label)}<span class="n">${M.parts[c.id].filter(p => p.id !== 'none').length}種</span><button class="mini" data-roll="${c.id}" aria-label="${esc(c.label)}をランダムに">ランダム</button></h2><div class="opts">` +
           M.parts[c.id].map(p => `<button class="chip" data-cat="${c.id}" data-id="${esc(p.id)}" aria-pressed="${state.parts[c.id] === p.id}">${esc(p.name)}</button>`).join('') + '</div></div>';
       });
       h += `<div class="sec"><h2>表皮</h2><div class="opts">` + M.skins.map(s => `<button class="chip" data-skin="${s.id}" aria-pressed="${state.skin === s.id}">${esc(s.name)}</button>`).join('') + '</div></div>';
@@ -349,7 +352,7 @@
           s.options.map(c => `<button class="sw" data-color="${k}" data-v="${c}" style="background:${c}" aria-label="${c}" aria-pressed="${state.colors[k] === c.toUpperCase()}"></button>`).join('') +
           `<label class="pick${custom ? ' on' : ''}" title="自由に選ぶ"><input type="color" data-color="${k}" value="${state.colors[k]}"></label><span class="hex">${state.colors[k]}</span></div></div>`;
       }
-      h += `<div class="sec"><button class="chip" id="rerollColors">🎲 配色をランダムに</button></div>`;
+      h += `<div class="sec"><button class="chip" id="rerollColors">配色をランダムに</button></div>`;
     } else {
       const d = state.dex || {}, dl = (k, a) => `<datalist id="dl_${k}">${a.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
       h += `<p class="note">生成直後はすべて未設定です。外見を眺めて、あなたが決めてください。</p>
@@ -401,7 +404,7 @@
   function randomize() {
     const keep = state && state.name.mode === 'manual' ? state.name : null;
     state = generate(1 + Math.floor(Math.random() * 99999)); edited = false;
-    if (keep) { state.name = keep; toast('手動でつけた名前はそのままです(🔀で自動の名前に戻せます)'); }
+    if (keep) { state.name = keep; toast('手動でつけた名前はそのままです(「シャッフル」で自動の名前に戻せます)'); }
     renderId(); renderPanel(); show({ fit: true });
   }
   /* ----- name: auto / shuffle / manual, independent of the appearance ----- */
