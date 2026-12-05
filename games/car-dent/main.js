@@ -148,7 +148,8 @@ function makeDentWeights(mesh, g, group, groupCount) {
   const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
   const img = mat.map && mat.map.image;
   const n = g.attributes.position.count, w = new Float32Array(n).fill(1);
-  if (!img || !g.attributes.uv) return w;
+  const gw = new Float32Array(n); // ガラスっぽさ(0〜1)
+  if (!img || !g.attributes.uv) return { w, gw, cv: null };
   const W = img.width, H = img.height;
   const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
   const ctx = cv.getContext("2d", { willReadFrequently: true });
@@ -167,16 +168,25 @@ function makeDentWeights(mesh, g, group, groupCount) {
     const sat = mx > 0 ? (mx - mn) / mx : 0;
     return sm(0.5, 0.68, sat) * sm(0.1, 0.2, mx); // 彩度が高く暗すぎない=塗装
   };
+  // ガラス: 彩度が低め〜中くらいで、真っ黒ではなく、茶色くない(窓の灰青・暗い灰色)
+  const glassAt = (x, y) => {
+    x = Math.min(W - 1, Math.max(0, Math.round(x))); y = Math.min(H - 1, Math.max(0, Math.round(y)));
+    const o = (y * W + x) * 4, r = px[o] / 255, gg = px[o + 1] / 255, b = px[o + 2] / 255;
+    const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), sat = mx > 0 ? (mx - mn) / mx : 0;
+    const chrome = sm(0.7, 0.8, mx) * (1 - sm(0.1, 0.18, sat)); // メッキ・ホイールの白っぽい灰色は除く
+    return (1 - sm(0.5, 0.58, sat)) * sm(0.025, 0.05, mx) * (1 - chrome) * Math.max(sm(-0.06, 0.0, b - r * 0.9), 1 - sm(0.3, 0.4, mx));
+  };
   const uv = g.attributes.uv, flip = mat.map.flipY ? 1 : 0, o = 3;
   for (let i = 0; i < n; i++) {
     const x = uv.getX(i) * W, y = (flip ? 1 - uv.getY(i) : uv.getY(i)) * H;
     w[i] = (at(x, y) + at(x + o, y) + at(x - o, y) + at(x, y + o) + at(x, y - o)) / 5;
+    gw[i] = (glassAt(x, y) + glassAt(x + o, y) + glassAt(x - o, y) + glassAt(x, y + o) + glassAt(x, y - o)) / 5;
   }
   // 継ぎ目で分かれた頂点は同じ値(最小)にそろえ、すき間ができないようにする
   const mn = new Float32Array(groupCount).fill(1);
   for (let i = 0; i < n; i++) mn[group[i]] = Math.min(mn[group[i]], w[i]);
   for (let i = 0; i < n; i++) w[i] = mn[group[i]] < 0.15 ? 0 : mn[group[i]];
-  return w;
+  return { w, gw, cv, ctx };
 }
 
 // ---------- タイヤ(別パーツに切り出して、何発か叩くと外れる) ----------
@@ -235,9 +245,239 @@ function splitWheels(mesh) {
   }
 }
 
+// ---------- ガラス(ヒビ → 割れる) ----------
+function setupGlass(mesh, dw) {
+  const g = mesh.geometry, P = g.attributes.position, idx = g.index.array, n = idx.length / 3;
+  const tri = new Int32Array(n).fill(-1); // 三角形ごとのガラス窓番号(ガラスでなければ -1)
+  const isGlass = new Uint8Array(n);
+  const tn1 = new THREE.Vector3(), tn2 = new THREE.Vector3();
+  for (let t = 0; t < n; t++) {
+    const a = idx[t * 3], b = idx[t * 3 + 1], c = idx[t * 3 + 2];
+    if ((dw.gw[a] + dw.gw[b] + dw.gw[c]) / 3 <= 0.75) continue;
+    // 側面のほぼ垂直な窓は腰の高さより上だけ、斜めのフロント・リアガラスはもっと低い所まで
+    const ya = P.getY(a), yb = P.getY(b), yc = P.getY(c);
+    tn1.set(P.getX(b) - P.getX(a), yb - ya, P.getZ(b) - P.getZ(a)); tn2.set(P.getX(c) - P.getX(a), yc - ya, P.getZ(c) - P.getZ(a));
+    const ny = Math.abs(tn1.cross(tn2).normalize().y);
+    const zc = Math.abs(P.getZ(a) + P.getZ(b) + P.getZ(c)) / 3;
+    if (Math.min(ya, yb, yc) > (ny > 0.3 && zc < carSize * 0.12 ? carSize * 0.03 : carSize * 0.045)) isGlass[t] = 1;
+  }
+  // 辺でつながり、面の向きが急に変わらないガラスの三角形を1枚の窓にまとめる(位置が同じ頂点は同一視)
+  // ベルトライン沿いの細いはみ出しを消す(縮めてから元の範囲まで戻す=オープニング)
+  const dd = mesh.userData.dent, nb = new Int32Array(n * 3).fill(-1), em = new Map();
+  for (let t = 0; t < n; t++) if (isGlass[t]) for (let k = 0; k < 3; k++) {
+    const a = dd.group[idx[t * 3 + k]], b = dd.group[idx[t * 3 + (k + 1) % 3]], key = a < b ? a * 4194304 + b : b * 4194304 + a, o = em.get(key);
+    if (o === undefined) em.set(key, t); else { nb[t * 3 + k] = o; for (let j = 0; j < 3; j++) if (nb[o * 3 + j] < 0) { nb[o * 3 + j] = t; break; } }
+  }
+  const alive = Uint8Array.from(isGlass);
+  for (let it = 0; it < 3; it++) {
+    const kill = [];
+    for (let t = 0; t < n; t++) if (alive[t]) for (let k = 0; k < 3; k++) { const o = nb[t * 3 + k]; if (o < 0 || !alive[o]) { kill.push(t); break; } }
+    for (const t of kill) alive[t] = 0;
+  }
+  for (let it = 0; it < 3; it++) {
+    const add = [];
+    for (let t = 0; t < n; t++) if (!alive[t] && isGlass[t]) for (let k = 0; k < 3; k++) { const o = nb[t * 3 + k]; if (o >= 0 && alive[o]) { add.push(t); break; } }
+    for (const t of add) alive[t] = 1;
+  }
+  isGlass.set(alive);
+  const d = mesh.userData.dent, par = new Int32Array(n).map((_, i) => i);
+  const find = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+  const fn = new Float32Array(n * 3), va = new THREE.Vector3(), vb = new THREE.Vector3(), vc = new THREE.Vector3();
+  const edges = new Map();
+  for (let t = 0; t < n; t++) {
+    if (!isGlass[t]) continue;
+    va.fromBufferAttribute(P, idx[t * 3]); vb.fromBufferAttribute(P, idx[t * 3 + 1]); vc.fromBufferAttribute(P, idx[t * 3 + 2]);
+    vb.sub(va); vc.sub(va); vb.cross(vc).normalize(); fn[t * 3] = vb.x; fn[t * 3 + 1] = vb.y; fn[t * 3 + 2] = vb.z;
+    for (let k = 0; k < 3; k++) {
+      const a = d.group[idx[t * 3 + k]], b = d.group[idx[t * 3 + (k + 1) % 3]];
+      const key = a < b ? a * 4194304 + b : b * 4194304 + a, o = edges.get(key);
+      if (o === undefined) edges.set(key, t);
+      else if (fn[o * 3] * fn[t * 3] + fn[o * 3 + 1] * fn[t * 3 + 1] + fn[o * 3 + 2] * fn[t * 3 + 2] > 0.85) par[find(t)] = find(o);
+    }
+  }
+  const ids = new Map(), count = [];
+  for (let t = 0; t < n; t++) if (isGlass[t]) {
+    const r = find(t);
+    if (!ids.has(r)) { ids.set(r, ids.size); count.push(0); }
+    tri[t] = ids.get(r); count[tri[t]]++;
+  }
+  // 小さすぎる塊は窓として扱わない
+  for (let t = 0; t < n; t++) if (tri[t] >= 0 && count[tri[t]] < 120) tri[t] = -1;
+  glass.tri = tri; glass.tri0 = tri.slice(); glass.idx0 = idx.slice();
+  glass.hp = new Map(); glass.paths = new Map(); glass.mesh = mesh; glass.broken = 0;
+  if (dw.cv) { // ヒビを描くテクスチャ(元の絵を控えておく)
+    glass.cv = dw.cv; glass.ctx = dw.ctx; glass.tex = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material).map;
+    glass.base = document.createElement("canvas"); glass.base.width = dw.cv.width; glass.base.height = dw.cv.height;
+    glass.base.getContext("2d").drawImage(dw.cv, 0, 0);
+  }
+  if (location.search.includes("glass")) { const c = g.attributes.color; for (let t = 0; t < n; t++) if (tri[t] >= 0) for (let k = 0; k < 3; k++) c.setXYZ(idx[t * 3 + k], 1, 0.2, 0.2); }
+}
+const glass = { tri: null, tri0: null, idx0: null, hp: new Map(), paths: new Map(), mesh: null, cv: null, ctx: null, base: null, tex: null, broken: 0 };
+const GLASS_HP = 4; // この回数叩くと割れる
+const shards = [];
+
+// 窓ごとに、そのUV上の三角形を集めたクリップ用パス
+function glassPath(gi) {
+  if (glass.paths.has(gi)) return glass.paths.get(gi);
+  const g = glass.mesh.geometry, idx = g.index.array, uv = g.attributes.uv, W = glass.cv.width, H = glass.cv.height, flip = glass.tex.flipY;
+  const path = new Path2D();
+  for (let t = 0; t < glass.tri.length; t++) {
+    if (glass.tri[t] !== gi) continue;
+    for (let k = 0; k < 3; k++) {
+      const v = idx[t * 3 + k], x = uv.getX(v) * W, y = (flip ? 1 - uv.getY(v) : uv.getY(v)) * H;
+      if (k === 0) path.moveTo(x, y); else path.lineTo(x, y);
+    }
+    path.closePath();
+  }
+  glass.paths.set(gi, path);
+  return path;
+}
+
+// 叩いた点を中心にヒビ(放射状の線と同心の割れ目)をテクスチャに描く
+function drawCracks(hit, gi, stage) {
+  if (!glass.ctx) return;
+  const g = glass.mesh.geometry, idx = g.index.array, P = g.attributes.position, uv = g.attributes.uv;
+  const W = glass.cv.width, H = glass.cv.height, flip = glass.tex.flipY ? -1 : 1;
+  const ia = idx[hit.faceIndex * 3], ib = idx[hit.faceIndex * 3 + 1], ic = idx[hit.faceIndex * 3 + 2];
+  const A = new THREE.Vector3().fromBufferAttribute(P, ia), B = new THREE.Vector3().fromBufferAttribute(P, ib), C = new THREE.Vector3().fromBufferAttribute(P, ic);
+  const e1 = B.clone().sub(A), e2 = C.clone().sub(A), t1 = e1.clone().normalize();
+  const t2 = e2.clone().sub(t1.clone().multiplyScalar(e2.dot(t1))).normalize();
+  const p1x = e1.length(), p2x = e2.dot(t1), p2y = e2.dot(t2);
+  const du1x = (uv.getX(ib) - uv.getX(ia)) * W, du1y = flip * (uv.getY(ib) - uv.getY(ia)) * H;
+  const du2x = (uv.getX(ic) - uv.getX(ia)) * W, du2y = flip * (uv.getY(ic) - uv.getY(ia)) * H;
+  const det = p1x * p2y;
+  if (Math.abs(det) < 1e-12) return;
+  // 面上の長さ(a,b) → テクスチャのピクセル の線形変換 L
+  const L = [(du1x * p2y) / det, (-du1x * p2x + du2x * p1x) / det, (du1y * p2y) / det, (-du1y * p2x + du2y * p1x) / det];
+  const cx = hit.uv.x * W, cy = (flip < 0 ? 1 - hit.uv.y : hit.uv.y) * H;
+  const toPx = (a, b) => [cx + L[0] * a + L[1] * b, cy + L[2] * a + L[3] * b];
+  const R0 = carSize * 0.085 * (0.7 + 0.3 * stage);
+  const ctx = glass.ctx, rnd = Math.random;
+  ctx.save();
+  ctx.clip(glassPath(gi));
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  const strokes = [];
+  const rays = 6 + stage * 2;
+  for (let i = 0; i < rays; i++) {
+    let ang = (i / rays) * Math.PI * 2 + (rnd() - 0.5) * 0.6, r = 0;
+    const total = R0 * (0.7 + rnd() * 0.9), pts = [toPx(0, 0)];
+    while (r < total) {
+      r += R0 * (0.1 + rnd() * 0.1); ang += (rnd() - 0.5) * 0.5;
+      pts.push(toPx(Math.cos(ang) * r, Math.sin(ang) * r));
+    }
+    strokes.push(pts);
+  }
+  for (const rr of stage > 1 ? [0.3, 0.6] : [0.32]) { // 同心円状の割れ目(途切れ途切れ)
+    const a0 = rnd() * 6.28, span = 2.2 + rnd() * 2.5, pts = [];
+    for (let k = 0; k <= 10; k++) { const a = a0 + (span * k) / 10, r = R0 * rr * (0.9 + rnd() * 0.2); pts.push(toPx(Math.cos(a) * r, Math.sin(a) * r)); }
+    strokes.push(pts);
+  }
+  const draw = (w, style) => {
+    ctx.lineWidth = w; ctx.strokeStyle = style;
+    for (const pts of strokes) { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]); ctx.stroke(); }
+  };
+  draw(5, "rgba(8,12,22,0.45)");
+  draw(2.4, "rgba(245,250,255,1)");
+  // 叩いた中心は白く濁らせる
+  const gr = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(L[0], L[2]) * R0 * 0.35 + 2);
+  gr.addColorStop(0, "rgba(235,245,255,0.55)"); gr.addColorStop(1, "rgba(235,245,255,0)");
+  ctx.fillStyle = gr; ctx.fillRect(cx - 60, cy - 60, 120, 120);
+  ctx.restore();
+  glass.tex.needsUpdate = true;
+}
+
+function hitGlass(hit, gi) {
+  const hp = (glass.hp.get(gi) || 0) + 1;
+  glass.hp.set(gi, hp);
+  if (hp >= GLASS_HP) { shatterGlass(gi, hit); return; }
+  drawCracks(hit, gi, hp);
+  shake = 0.006 + 0.003 * hp;
+  if (navigator.vibrate) try { navigator.vibrate(14); } catch (e) {}
+}
+
+// 窓を細かい破片にして飛び散らせ、車体側からはその窓を取り除く
+function shatterGlass(gi, hit) {
+  const mesh = glass.mesh, g = mesh.geometry, idx = g.index.array, P = g.attributes.position, N = g.attributes.normal, UV = g.attributes.uv;
+  const cell = carSize * 0.04, cl = new Map(), keep = [], keepTri = [];
+  for (let t = 0; t < glass.tri.length; t++) {
+    if (glass.tri[t] !== gi) { keep.push(idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]); keepTri.push(glass.tri[t]); continue; }
+    let x = 0, y = 0, z = 0;
+    for (let k = 0; k < 3; k++) { x += P.getX(idx[t * 3 + k]); y += P.getY(idx[t * 3 + k]); z += P.getZ(idx[t * 3 + k]); }
+    const key = `${Math.floor(x / 3 / cell)},${Math.floor(y / 3 / cell)},${Math.floor(z / 3 / cell)}`;
+    if (!cl.has(key)) cl.set(key, []);
+    cl.get(key).push(t);
+  }
+  g.setIndex(new THREE.Uint32BufferAttribute(keep, 1));
+  glass.tri = Int32Array.from(keepTri);
+  glass.broken++;
+  mesh.updateMatrixWorld(true);
+  const nm = new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
+  const baseMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+  const v = new THREE.Vector3();
+  for (const tris of cl.values()) {
+    const pos = new Float32Array(tris.length * 9), nor = new Float32Array(tris.length * 9), uvs = new Float32Array(tris.length * 6), col = new Float32Array(tris.length * 9).fill(1);
+    const c = new THREE.Vector3(), nn = new THREE.Vector3();
+    tris.forEach((t, i) => {
+      for (let k = 0; k < 3; k++) {
+        const vi = idx[t * 3 + k];
+        v.fromBufferAttribute(P, vi).applyMatrix4(mesh.matrixWorld);
+        pos.set([v.x, v.y, v.z], i * 9 + k * 3); c.add(v);
+        nn.fromBufferAttribute(N, vi).applyMatrix3(nm).normalize();
+        nor.set([nn.x, nn.y, nn.z], i * 9 + k * 3);
+        uvs.set([UV.getX(vi), UV.getY(vi)], i * 6 + k * 2);
+      }
+    });
+    c.divideScalar(tris.length * 3);
+    for (let i = 0; i < pos.length; i += 3) { pos[i] -= c.x; pos[i + 1] -= c.y; pos[i + 2] -= c.z; }
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute("position", new THREE.BufferAttribute(pos, 3)); sg.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+    sg.setAttribute("uv", new THREE.BufferAttribute(uvs, 2)); sg.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    const m = baseMat.clone(); m.transparent = true; m.side = THREE.DoubleSide; m.vertexColors = true;
+    m.emissive = new THREE.Color(0x7fa6cf); m.emissiveIntensity = 0.55; // 破片がきらっと見えるように
+    const sm = new THREE.Mesh(sg, m); sm.position.copy(c); scene.add(sm);
+    const out = hit.face.normal.clone().transformDirection(mesh.matrixWorld);
+    const dist = c.distanceTo(hit.point);
+    shards.push({
+      mesh: sm, age: 0, rest: false,
+      v: out.clone().multiplyScalar((0.25 + Math.random() * 0.4) * Math.max(0.4, 1 - dist * 3)).add(new THREE.Vector3((Math.random() - 0.5) * 0.25, 0.05 + Math.random() * 0.2, (Math.random() - 0.5) * 0.25)),
+      w: new THREE.Vector3((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12),
+    });
+  }
+  shake = 0.03;
+  if (navigator.vibrate) try { navigator.vibrate([20, 15, 60]); } catch (e) {}
+  updateCount();
+}
+
+const _sq = new THREE.Quaternion(), _sv = new THREE.Vector3();
+function stepShards(dt) {
+  for (let i = shards.length - 1; i >= 0; i--) {
+    const s = shards[i], m = s.mesh;
+    s.age += dt;
+    if (!s.rest) {
+      s.v.y -= GRAV * carSize * dt;
+      m.position.addScaledVector(s.v, dt);
+      _sv.copy(s.w); const ang = _sv.length() * dt;
+      if (ang > 0) { _sq.setFromAxisAngle(_sv.normalize(), ang); m.quaternion.premultiply(_sq); }
+      if (m.position.y < 0.004) { m.position.y = 0.004; s.rest = true; }
+    }
+    if (s.age > 1.6) { m.material.opacity = Math.max(0, 1 - (s.age - 1.6) / 1.0); }
+    if (s.age > 2.7) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); shards.splice(i, 1); }
+  }
+}
+
+function resetGlass() {
+  if (!glass.mesh) return;
+  const g = glass.mesh.geometry;
+  g.setIndex(new THREE.Uint32BufferAttribute(glass.idx0.slice(), 1));
+  glass.tri = glass.tri0.slice(); glass.hp.clear(); glass.broken = 0;
+  if (glass.ctx) { glass.ctx.clearRect(0, 0, glass.cv.width, glass.cv.height); glass.ctx.drawImage(glass.base, 0, 0); glass.tex.needsUpdate = true; }
+  for (const s of shards) { scene.remove(s.mesh); s.mesh.geometry.dispose(); s.mesh.material.dispose(); }
+  shards.length = 0;
+}
+
 function updateCount() {
   const off = wheels.filter((w) => w.userData.wheel.state !== "on").length;
-  countEl.textContent = `凹み ${dentCount}` + (off ? ` / タイヤ ${off}` : "");
+  countEl.textContent = `凹み ${dentCount}` + (off ? ` / タイヤ ${off}` : "") + (glass.broken ? ` / ガラス ${glass.broken}` : "");
 }
 
 let carBaseY = 0, tiltX = 0, tiltZ = 0, tiltTargetX = 0, tiltTargetZ = 0;
@@ -373,7 +613,7 @@ function prepareMesh(mesh) {
     if (!key.has(k)) key.set(k, key.size);
     group[i] = key.get(k);
   }
-  const weight = makeDentWeights(mesh, g, group, key.size);
+  const dw = makeDentWeights(mesh, g, group, key.size), weight = dw.w;
   if (location.search.includes("weights")) { const c = g.attributes.color; for (let i = 0; i < weight.length; i++) c.setXYZ(i, weight[i], weight[i], weight[i]); }
   mesh.userData.dent = {
     weight, // 0=凹まない(ガラス・タイヤなど) 〜 1=凹む(塗装ボディ)
@@ -383,6 +623,7 @@ function prepareMesh(mesh) {
     group, groupCount: key.size,
   };
   splitWheels(mesh);
+  setupGlass(mesh, dw);
   g.computeBoundingSphere();
   carMeshes.push(mesh);
 }
@@ -412,6 +653,7 @@ let dentCount = 0;
 function dentAt(hit, rayDir) {
   const mesh = hit.object, g = mesh.geometry, d = mesh.userData.dent;
   if (!d) return;
+  if (glass.tri && glass.tri[hit.faceIndex] >= 0) { hitGlass(hit, glass.tri[hit.faceIndex]); return; }
   if ((d.weight[hit.face.a] + d.weight[hit.face.b] + d.weight[hit.face.c]) / 3 < 0.5) { shake = 0.004; return; } // ガラス・タイヤは凹まない
   const pos = g.attributes.position, col = g.attributes.color;
   // 叩いた点と方向をメッシュのローカル座標へ
@@ -472,6 +714,7 @@ document.getElementById("reset").addEventListener("click", () => {
   }
   dentCount = 0;
   resetWheels();
+  resetGlass();
   countEl.textContent = "凹み 0";
 });
 
@@ -508,6 +751,7 @@ let lastT = performance.now();
 function frame() {
   const now = performance.now(), dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
   stepWheels(dt);
+  stepShards(dt);
   controls.update();
   camOffset.set((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
   camera.position.add(camOffset);
@@ -520,4 +764,4 @@ function frame() {
 requestAnimationFrame(frame);
 
 // テスト用フック
-window.__dent = { wheels, hitWheel, scene, camera, controls, carMeshes, dentAt, raycaster, get count() { return dentCount; } };
+window.__dent = { glass, wheels, hitWheel, scene, camera, controls, carMeshes, dentAt, raycaster, get count() { return dentCount; } };
