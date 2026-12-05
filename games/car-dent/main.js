@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "./vendor/loaders/GLTFLoader.js";
 import { OrbitControls } from "./vendor/controls/OrbitControls.js";
 import { MeshoptDecoder } from "./vendor/libs/meshopt_decoder.module.js";
+import { createFighter } from "./fighter.js";
 
 const canvas = document.getElementById("game");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -72,6 +73,7 @@ loader.load("./assets/blue_sedan.glb", (gltf) => {
   const fit = carSize * (camera.aspect < 1 ? 1.25 / camera.aspect : 1.35);
   camera.position.copy(controls.target).add(new THREE.Vector3(0.62, 0.34, 0.72).normalize().multiplyScalar(Math.min(fit, carSize * 3.2)));
   document.getElementById("loading").remove();
+  initFighter().catch((e) => console.error("fighter", e));
 }, undefined, (err) => {
   document.getElementById("loading").textContent = "読み込みに失敗しました: " + err.message;
 });
@@ -392,8 +394,9 @@ function drawCracks(hit, gi, stage) {
   glass.tex.needsUpdate = true;
 }
 
+let hitPower = 1; // 攻撃の強さ(タップは1、キックなどは大きい)
 function hitGlass(hit, gi) {
-  const hp = (glass.hp.get(gi) || 0) + 1;
+  const hp = (glass.hp.get(gi) || 0) + Math.max(1, Math.round(hitPower));
   glass.hp.set(gi, hp);
   if (hp >= GLASS_HP) { shatterGlass(gi, hit); return; }
   drawCracks(hit, gi, hp);
@@ -492,7 +495,7 @@ const GRAV = 3.2;
 function hitWheel(w) {
   const u = w.userData.wheel;
   if (u.state !== "on") return;
-  u.hp--;
+  u.hp -= Math.max(1, Math.round(hitPower));
   u.wob = 1;
   shake = 0.01;
   if (navigator.vibrate) try { navigator.vibrate(u.hp > 0 ? 18 : [30, 20, 40]); } catch (e) {}
@@ -673,8 +676,8 @@ function dentAt(hit, rayDir) {
   const s = new THREE.Vector3().setFromMatrixScale(mesh.matrixWorld);
   const toLocal = 1 / ((s.x + s.y + s.z) / 3);
   const strength = parseFloat(strengthEl.value), radiusK = parseFloat(radiusEl.value);
-  const R = carSize * 0.07 * radiusK * toLocal; // 凹みの半径
-  const depth = carSize * 0.018 * strength * toLocal; // 1回の深さ(中心)
+  const R = carSize * 0.07 * radiusK * (1 + 0.12 * (hitPower - 1)) * toLocal; // 凹みの半径
+  const depth = carSize * 0.018 * strength * (1 + 0.6 * (hitPower - 1)) * toLocal; // 1回の深さ(中心)
   const maxDepth = carSize * 0.05 * toLocal; // 頂点ごとの深さの上限(突き抜け防止)
   const v = new THREE.Vector3();
   let touched = 0;
@@ -704,7 +707,7 @@ function dentAt(hit, rayDir) {
   g.computeBoundingSphere();
   dentCount++;
   updateCount();
-  shake = 0.012 * strength;
+  shake = 0.012 * strength * hitPower;
   if (navigator.vibrate) try { navigator.vibrate(18); } catch (e) {}
 }
 
@@ -723,6 +726,13 @@ document.getElementById("reset").addEventListener("click", () => {
   resetGlass();
   countEl.textContent = "凹み 0";
 });
+
+// タップ・攻撃の当たり: タイヤなら外す、車体なら凹ませる(ガラスならヒビ)
+function strikeAt(hit, dir, power) {
+  hitPower = power;
+  try { if (hit.object.userData.wheel) hitWheel(hit.object); else dentAt(hit, dir); } finally { hitPower = 1; }
+}
+const strikeTargets = () => [...carMeshes, ...wheels.filter((w) => w.userData.wheel.state === "on")];
 
 // ---------- タップ判定(ドラッグ・ピンチは視点操作) ----------
 const raycaster = new THREE.Raycaster();
@@ -744,11 +754,34 @@ const endPointer = (e) => {
   const rect = canvas.getBoundingClientRect();
   const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
-  const hits = raycaster.intersectObjects([...carMeshes, ...wheels.filter((w) => w.userData.wheel.state === "on")], false);
-  if (hits.length > 0) { if (hits[0].object.userData.wheel) hitWheel(hits[0].object); else dentAt(hits[0], raycaster.ray.direction); }
+  const hits = raycaster.intersectObjects(strikeTargets(), false);
+  if (hits.length > 0) strikeAt(hits[0], raycaster.ray.direction, 1);
 };
 canvas.addEventListener("pointerup", endPointer);
 canvas.addEventListener("pointercancel", endPointer);
+
+// ---------- 攻撃するキャラ ----------
+let fighter = null;
+async function initFighter() {
+  fighter = await createFighter({ scene, strike: strikeAt, getTargets: strikeTargets, scale: FIGHTER_SCALE });
+  // 立つ位置: 一番届かない攻撃でも車の側面に手足が届くように、車の側面(z=車体の幅の半分)から離れて立つ
+  const side = carSize * 0.17;
+  const reach = Math.min(...Object.keys(fighter.anims).map((id) => fighter.measure(id).z));
+  fighter.root.position.set(FIGHTER_X, 0, side + reach - 0.035);
+  const box = document.getElementById("attacks");
+  for (const [id, a] of Object.entries(fighter.ATTACKS)) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = a.label; b.dataset.id = id;
+    b.addEventListener("click", () => fighter.play(id));
+    box.appendChild(b);
+  }
+  window.__dent.fighter = fighter;
+  // 車とキャラの両方が見える位置にカメラを置き直す
+  controls.target.set(0.0, 0.14, 0.2);
+  camera.position.copy(controls.target).add(new THREE.Vector3(0.95, 0.4, 0.55).normalize().multiplyScalar(carSize * (camera.aspect < 1 ? 1.25 : 1.0)));
+  controls.update();
+}
+const FIGHTER_SCALE = 0.22, FIGHTER_X = 0.0; // 車の高さ(約0.26)に対して、パンチが窓〜ドアの高さに届く大きさ
 
 // ---------- 描画 ----------
 let shake = 0;
@@ -756,6 +789,7 @@ const camOffset = new THREE.Vector3();
 let lastT = performance.now();
 function frame() {
   const now = performance.now(), dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  if (fighter) fighter.update(dt);
   stepWheels(dt);
   stepShards(dt);
   controls.update();

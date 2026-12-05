@@ -17,19 +17,23 @@
     #panel label { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; flex: 1 1 140px; }
     #panel input[type=range] { flex: 1; min-width: 80px; accent-color: #ffb43a; }
     #panel button { height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(255,210,90,0.6); background: #2a2010; color: #ffd25a; font: 800 13px/1 inherit; }
+    #attacks { display: flex; gap: 8px; align-items: center; flex: 1 1 100%; flex-wrap: wrap; }
+    #attacks span { font-size: 12px; font-weight: 700; color: #a9b4cc; }
+    #attacks button { border-color: rgba(255,120,120,0.6); background: #2a1414; color: #ff9a8a; }
     #count { font-size: 12px; color: #a9b4cc; min-width: 64px; text-align: right; }
     #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 14px; color: #a9b4cc; pointer-events: none; }
   </style>
 </head>
 <body>
   <canvas id="game"></canvas>
-  <div id="top"><h1>CAR DENT</h1><span class="hint">タップで凹む・ドラッグで回転・ピンチで拡大</span></div>
+  <div id="top"><h1>CAR DENT</h1><span class="hint">タップで凹む・攻撃ボタンで殴る蹴る</span></div>
   <div id="loading">モデルを読み込み中…</div>
   <div id="panel">
     <label>強さ <input type="range" id="strength" min="0.2" max="2" step="0.05" value="1" /></label>
     <label>範囲 <input type="range" id="radius" min="0.4" max="2.5" step="0.05" value="1" /></label>
     <span id="count">凹み 0</span>
     <button id="reset" type="button">元に戻す</button>
+    <div id="attacks"><span>攻撃</span></div>
   </div>
   <script type="importmap">
     { "imports": { "three": "./vendor/three.module.min.js" } }
