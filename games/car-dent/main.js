@@ -370,11 +370,11 @@ function drawCracks(hit, gi, stage) {
     ctx.lineWidth = w; ctx.strokeStyle = style;
     for (const pts of strokes) { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]); ctx.stroke(); }
   };
-  draw(5, "rgba(8,12,22,0.45)");
-  draw(2.4, "rgba(245,250,255,1)");
+  draw(4, "rgba(8,12,22,0.25)");
+  draw(2, "rgba(170,175,182,0.75)"); // 薄いグレーのヒビ
   // 叩いた中心は白く濁らせる
   const gr = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(L[0], L[2]) * R0 * 0.35 + 2);
-  gr.addColorStop(0, "rgba(235,245,255,0.55)"); gr.addColorStop(1, "rgba(235,245,255,0)");
+  gr.addColorStop(0, "rgba(175,180,188,0.35)"); gr.addColorStop(1, "rgba(175,180,188,0)");
   ctx.fillStyle = gr; ctx.fillRect(cx - 60, cy - 60, 120, 120);
   ctx.restore();
   glass.tex.needsUpdate = true;
