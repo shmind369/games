@@ -280,27 +280,21 @@ function setupGlass(mesh, dw) {
     for (const t of add) alive[t] = 1;
   }
   isGlass.set(alive);
-  const d = mesh.userData.dent, par = new Int32Array(n).map((_, i) => i);
-  const find = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
-  const fn = new Float32Array(n * 3), va = new THREE.Vector3(), vb = new THREE.Vector3(), vc = new THREE.Vector3();
-  const edges = new Map();
+  // 窓の位置(フロント/リア/左右の前席・後席ドア)。同じ位置の三角形だけをつなぐので、別の窓が一緒に割れない
+  const slot = new Int8Array(n);
   for (let t = 0; t < n; t++) {
     if (!isGlass[t]) continue;
-    va.fromBufferAttribute(P, idx[t * 3]); vb.fromBufferAttribute(P, idx[t * 3 + 1]); vc.fromBufferAttribute(P, idx[t * 3 + 2]);
-    vb.sub(va); vc.sub(va); vb.cross(vc).normalize(); fn[t * 3] = vb.x; fn[t * 3 + 1] = vb.y; fn[t * 3 + 2] = vb.z;
-    for (let k = 0; k < 3; k++) {
-      const a = d.group[idx[t * 3 + k]], b = d.group[idx[t * 3 + (k + 1) % 3]];
-      const key = a < b ? a * 4194304 + b : b * 4194304 + a, o = edges.get(key);
-      if (o === undefined) edges.set(key, t);
-      else if (fn[o * 3] * fn[t * 3] + fn[o * 3 + 1] * fn[t * 3 + 1] + fn[o * 3 + 2] * fn[t * 3 + 2] > 0.85) par[find(t)] = find(o);
-    }
+    let cx = 0, cz = 0;
+    for (let k = 0; k < 3; k++) { cx += P.getX(idx[t * 3 + k]); cz += P.getZ(idx[t * 3 + k]); }
+    cx /= 3; cz /= 3;
+    tn1.set(P.getX(idx[t * 3 + 1]) - P.getX(idx[t * 3]), P.getY(idx[t * 3 + 1]) - P.getY(idx[t * 3]), P.getZ(idx[t * 3 + 1]) - P.getZ(idx[t * 3]));
+    tn2.set(P.getX(idx[t * 3 + 2]) - P.getX(idx[t * 3]), P.getY(idx[t * 3 + 2]) - P.getY(idx[t * 3]), P.getZ(idx[t * 3 + 2]) - P.getZ(idx[t * 3]));
+    const fz = Math.abs(tn1.cross(tn2).normalize().z); // 横を向いた面=ドアの窓、前後を向いた面=フロント/リアガラス
+    slot[t] = fz > 0.6 ? (cz > 0 ? 1 : 3) + (cx > -carSize * 0.09 ? 0 : 1) : (cx > -carSize * 0.06 ? 5 : 6);
   }
-  const ids = new Map(), count = [];
-  for (let t = 0; t < n; t++) if (isGlass[t]) {
-    const r = find(t);
-    if (!ids.has(r)) { ids.set(r, ids.size); count.push(0); }
-    tri[t] = ids.get(r); count[tri[t]]++;
-  }
+  // 窓ごとに1つのグループにする(モデルの窓は車内の面とつながり方がバラバラで、つながりでは分けられないため位置で分ける)
+  const count = new Int32Array(8);
+  for (let t = 0; t < n; t++) if (isGlass[t]) { tri[t] = slot[t]; count[slot[t]]++; }
   // 小さすぎる塊は窓として扱わない
   for (let t = 0; t < n; t++) if (tri[t] >= 0 && count[tri[t]] < 120) tri[t] = -1;
   glass.tri = tri; glass.tri0 = tri.slice(); glass.idx0 = idx.slice();
@@ -313,6 +307,7 @@ function setupGlass(mesh, dw) {
   if (location.search.includes("glass")) { const c = g.attributes.color; for (let t = 0; t < n; t++) if (tri[t] >= 0) for (let k = 0; k < 3; k++) c.setXYZ(idx[t * 3 + k], 1, 0.2, 0.2); }
 }
 const glass = { tri: null, tri0: null, idx0: null, hp: new Map(), paths: new Map(), mesh: null, cv: null, ctx: null, base: null, tex: null, broken: 0 };
+const FRAME_DARK = 34; // 元の絵がこれより暗い所(ドアフレームの黒ゴム)にはヒビを入れない
 const GLASS_HP = 4; // この回数叩くと割れる
 const shards = [];
 
@@ -376,13 +371,24 @@ function drawCracks(hit, gi, stage) {
     ctx.lineWidth = w; ctx.strokeStyle = style;
     for (const pts of strokes) { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]); ctx.stroke(); }
   };
-  draw(5, "rgba(8,12,22,0.45)");
-  draw(2.4, "rgba(245,250,255,1)");
+  draw(4, "rgba(8,12,22,0.25)");
+  draw(2, "rgba(170,175,182,0.75)"); // 薄いグレーのヒビ
   // 叩いた中心は白く濁らせる
   const gr = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(L[0], L[2]) * R0 * 0.35 + 2);
-  gr.addColorStop(0, "rgba(235,245,255,0.55)"); gr.addColorStop(1, "rgba(235,245,255,0)");
+  gr.addColorStop(0, "rgba(175,180,188,0.35)"); gr.addColorStop(1, "rgba(175,180,188,0)");
   ctx.fillStyle = gr; ctx.fillRect(cx - 60, cy - 60, 120, 120);
   ctx.restore();
+  // ドアフレームの黒い部分(元の絵が暗いところ)にはヒビを残さず、元の絵に戻す
+  let x0 = cx - 60, y0 = cy - 60, x1 = cx + 60, y1 = cy + 60;
+  for (const pts of strokes) for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  x0 = Math.max(0, Math.floor(x0 - 6)); y0 = Math.max(0, Math.floor(y0 - 6)); x1 = Math.min(W, Math.ceil(x1 + 6)); y1 = Math.min(H, Math.ceil(y1 + 6));
+  if (x1 > x0 && y1 > y0) {
+    const cur = ctx.getImageData(x0, y0, x1 - x0, y1 - y0), org = glass.base.getContext("2d").getImageData(x0, y0, x1 - x0, y1 - y0);
+    for (let i = 0; i < org.data.length; i += 4) {
+      if (Math.max(org.data[i], org.data[i + 1], org.data[i + 2]) < FRAME_DARK) { cur.data[i] = org.data[i]; cur.data[i + 1] = org.data[i + 1]; cur.data[i + 2] = org.data[i + 2]; }
+    }
+    ctx.putImageData(cur, x0, y0);
+  }
   glass.tex.needsUpdate = true;
 }
 
