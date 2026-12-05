@@ -307,6 +307,7 @@ function setupGlass(mesh, dw) {
   if (location.search.includes("glass")) { const c = g.attributes.color; for (let t = 0; t < n; t++) if (tri[t] >= 0) for (let k = 0; k < 3; k++) c.setXYZ(idx[t * 3 + k], 1, 0.2, 0.2); }
 }
 const glass = { tri: null, tri0: null, idx0: null, hp: new Map(), paths: new Map(), mesh: null, cv: null, ctx: null, base: null, tex: null, broken: 0 };
+const FRAME_DARK = 34; // 元の絵がこれより暗い所(ドアフレームの黒ゴム)にはヒビを入れない
 const GLASS_HP = 4; // この回数叩くと割れる
 const shards = [];
 
@@ -377,6 +378,17 @@ function drawCracks(hit, gi, stage) {
   gr.addColorStop(0, "rgba(175,180,188,0.35)"); gr.addColorStop(1, "rgba(175,180,188,0)");
   ctx.fillStyle = gr; ctx.fillRect(cx - 60, cy - 60, 120, 120);
   ctx.restore();
+  // ドアフレームの黒い部分(元の絵が暗いところ)にはヒビを残さず、元の絵に戻す
+  let x0 = cx - 60, y0 = cy - 60, x1 = cx + 60, y1 = cy + 60;
+  for (const pts of strokes) for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  x0 = Math.max(0, Math.floor(x0 - 6)); y0 = Math.max(0, Math.floor(y0 - 6)); x1 = Math.min(W, Math.ceil(x1 + 6)); y1 = Math.min(H, Math.ceil(y1 + 6));
+  if (x1 > x0 && y1 > y0) {
+    const cur = ctx.getImageData(x0, y0, x1 - x0, y1 - y0), org = glass.base.getContext("2d").getImageData(x0, y0, x1 - x0, y1 - y0);
+    for (let i = 0; i < org.data.length; i += 4) {
+      if (Math.max(org.data[i], org.data[i + 1], org.data[i + 2]) < FRAME_DARK) { cur.data[i] = org.data[i]; cur.data[i + 1] = org.data[i + 1]; cur.data[i + 2] = org.data[i + 2]; }
+    }
+    ctx.putImageData(cur, x0, y0);
+  }
   glass.tex.needsUpdate = true;
 }
 
