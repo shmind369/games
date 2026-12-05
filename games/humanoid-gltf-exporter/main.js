@@ -1173,8 +1173,27 @@ for (const n of IK_NAMES) ikState[n] = { mode: "FK", target: new THREE.Vector3()
 let ikSelected = null; // { limb, kind:"target"|"pole" }
 let ikDrag = null;
 
+// 腕のボーン名が違うモデル(Mixamo・Unreal風の命名など)でも腕のIKを使えるよう、名前の候補から探す。
+// このアプリの名前(LeftUpperArm等)があればそれを優先するので、既存のモデルの動作は変わらない。脚は従来どおり
+const IK_ARM_NAME_CANDIDATES = {
+  UpperArm: [/^(mixamorig[:_]?)?{S}(upper)?arm$/i, /^upperarm[_.]?{s}$/i, /^{s}[_.]?upperarm$/i, /^upper_arm[_.]{s}$/i],
+  Forearm: [/^(mixamorig[:_]?)?{S}fore_?arm$/i, /^(lower|fore)_?arm[_.]?{s}$/i, /^{s}[_.]?(lower|fore)_?arm$/i, /^{S}lowerarm$/i],
+  Hand: [/^(mixamorig[:_]?)?{S}hand$/i, /^hand[_.]?{s}$/i, /^{s}[_.]?hand$/i],
+};
+function ikResolveBone(name) {
+  if (boneNameToBone[name]) return boneNameToBone[name];
+  const m = /^(Left|Right)(UpperArm|Forearm|Hand)$/.exec(name);
+  if (!m) return null;
+  const S = m[1], sh = S[0].toLowerCase();
+  for (const re of IK_ARM_NAME_CANDIDATES[m[2]]) {
+    const r = new RegExp(re.source.replaceAll("{S}", S).replaceAll("{s}", `(${sh}|${S.toLowerCase()})`), "i");
+    const b = allBones.find((x) => r.test(x.name));
+    if (b) return b;
+  }
+  return null;
+}
 function ikChain(limb) {
-  const bs = IK_LIMBS[limb].bones.map((n) => boneNameToBone[n]);
+  const bs = IK_LIMBS[limb].bones.map((n) => ikResolveBone(n));
   if (bs.some((b) => !b) || bs[1].parent !== bs[0] || bs[2].parent !== bs[1]) return null;
   return bs;
 }
@@ -1182,12 +1201,12 @@ function ikAvailable(limb) { return !!ikChain(limb); }
 function isIK(limb) { return ikState[limb].mode === "IK" && ikAvailable(limb); }
 function ikLimbOfBone(b) { // 上腕・前腕(太もも・すね)なら、その手足の名前
   if (!b) return null;
-  for (const n of IK_NAMES) if (IK_LIMBS[n].bones.slice(0, 2).includes(b.name)) return n;
+  for (const n of IK_NAMES) { const ch = ikChain(n); if (ch && (ch[0] === b || ch[1] === b)) return n; }
   return null;
 }
 function ikLimbOfEndBone(b) {
   if (!b) return null;
-  for (const n of IK_NAMES) if (IK_LIMBS[n].bones[2] === b.name) return n;
+  for (const n of IK_NAMES) { const ch = ikChain(n); if (ch && ch[2] === b) return n; }
   return null;
 }
 const _ikQ = new THREE.Quaternion(), _ikQ2 = new THREE.Quaternion();
@@ -1364,13 +1383,97 @@ function ikPolePosition(limb, out) {
   const len = pa.distanceTo(pb) + pb.distanceTo(pc);
   return out.copy(pb).addScaledVector(ikState[limb].pole.clone().applyQuaternion(rootWorldQuat(_ikQ)).normalize(), len * 0.45);
 }
+// ---------- 腕のIKターゲットの表示位置(手の少し先) ----------
+// IKの計算に使うターゲット(ikState.target)は手首(手のボーンの位置)のまま。画面に出す操作用の■だけを、
+// 手のボーンの向きに合わせて「手首→指先」の方向へずらして表示する(脚は従来どおり足首に表示)。
+// ずらす向きと長さは、モデルごとに手のメッシュ(手のボーンに付いた頂点)から自動で求める
+const IK_HAND_STORE_KEY = "humanoid-gltf-exporter.ikHand";
+const IK_HAND_DEFAULTS = { auto: true, ratio: 1.15, meters: 0.1 };
+const ikHandSettings = { ...IK_HAND_DEFAULTS };
+try { Object.assign(ikHandSettings, JSON.parse(localStorage.getItem(IK_HAND_STORE_KEY) || "{}")); } catch (e) {}
+function saveIkHandSettings() { try { localStorage.setItem(IK_HAND_STORE_KEY, JSON.stringify(ikHandSettings)); } catch (e) {} }
+const ikHandGeom = {}; // limb -> { dirLocal: Vector3(手のボーンのローカル座標・単位), lenLocal: 手首→指先の長さ(ローカル単位), chainDirLocal, auto: メッシュから求めたか }
+// 手のボーン(とその子)に付いた頂点を、バインド時の手のボーンのローカル座標で集める
+function ikHandVerticesLocal(C) {
+  const out = [];
+  const set = new Set();
+  C.traverse((o) => { if (o.isBone) set.add(o); });
+  for (const mesh of allMeshes) {
+    if (!mesh.isSkinnedMesh || !mesh.skeleton) continue;
+    const g = mesh.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, pos = g.attributes.position;
+    if (!si || !sw || !pos) continue;
+    const ci = mesh.skeleton.bones.indexOf(C);
+    if (ci < 0) continue;
+    const idx = new Set(mesh.skeleton.bones.map((b, i) => (set.has(b) ? i : -1)).filter((i) => i >= 0));
+    const inv = mesh.skeleton.boneInverses[ci];
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      let w = 0;
+      for (let k = 0; k < 4; k++) if (idx.has(si.getComponent(i, k))) w += sw.getComponent(i, k);
+      if (w <= 0.5) continue;
+      out.push(v.fromBufferAttribute(pos, i).applyMatrix4(mesh.bindMatrix).applyMatrix4(inv).clone());
+    }
+  }
+  return out;
+}
+function ikComputeHandGeom(limb) {
+  const ch = ikChain(limb);
+  if (!ch) return null;
+  const [, B, C] = ch;
+  // 前腕の向き(手のボーンのローカル座標): 肘→手首の方向。メッシュから求められないときに使う
+  const chainDirLocal = C.position.lengthSq() > 1e-12 ? C.position.clone().applyQuaternion(C.quaternion.clone().invert()) : new THREE.Vector3(0, -1, 0);
+  // ↑C.positionは前腕のローカル座標。手のボーンの回転を打ち消して手のローカル座標の向きにする(レストポーズの向き)
+  chainDirLocal.normalize();
+  const verts = ikHandVerticesLocal(C);
+  let dirLocal = chainDirLocal.clone(), lenLocal = C.position.length() * 0.35, auto = false;
+  if (verts.length >= 8) {
+    // 手首から遠い15%の頂点の重心の方向 = 手の向き。その方向にいちばん遠い頂点までの距離 = 手首→指先
+    const d = verts.map((v) => v.length());
+    const order = d.map((_, i) => i).sort((a, b) => d[b] - d[a]);
+    const nFar = Math.max(3, Math.floor(verts.length * 0.15));
+    const far = new THREE.Vector3();
+    for (let i = 0; i < nFar; i++) far.add(verts[order[i]]);
+    far.multiplyScalar(1 / nFar);
+    if (far.lengthSq() > 1e-12) {
+      dirLocal = far.normalize();
+      lenLocal = Math.max(...verts.map((v) => v.dot(dirLocal)));
+      auto = lenLocal > 1e-6;
+      if (!auto) { dirLocal = chainDirLocal.clone(); lenLocal = C.position.length() * 0.35; }
+    }
+  }
+  return { dirLocal, lenLocal, chainDirLocal, auto };
+}
+// 表示用の■の、手首(IK計算用ターゲット)からのずれ(手のボーンのローカル座標)
+function ikHandDisplayOffsetLocal(limb, out) {
+  out.set(0, 0, 0);
+  if (!limb.endsWith("Arm")) return out;
+  if (!ikHandGeom[limb]) ikHandGeom[limb] = ikComputeHandGeom(limb);
+  const g = ikHandGeom[limb];
+  if (!g) return out;
+  if (ikHandSettings.auto) return out.copy(g.dirLocal).multiplyScalar(g.lenLocal * ikHandSettings.ratio);
+  // 自動調整OFF: 前腕の延長方向へ、指定した長さ(m、ワールド)だけずらす
+  const C = ikChain(limb)[2];
+  const sc = C.getWorldScale(new THREE.Vector3());
+  return out.copy(g.chainDirLocal).multiplyScalar(ikHandSettings.meters / Math.max(1e-6, (sc.x + sc.y + sc.z) / 3));
+}
+// 表示用の■のワールド位置: IK計算用ターゲット(手首)の位置・向きに、ずれを足す
+function ikDisplayTargetWorld(limb, out) {
+  const st = ikState[limb];
+  const T = root.localToWorld(st.target.clone());
+  const off = ikHandDisplayOffsetLocal(limb, new THREE.Vector3());
+  if (off.lengthSq() === 0) return out.copy(T);
+  const C = ikChain(limb)[2];
+  off.multiply(C.getWorldScale(new THREE.Vector3())).applyQuaternion(rootWorldQuat(_ikQ).multiply(st.rot));
+  return out.copy(T).add(off);
+}
+
 function ikUpdateHandles() {
   for (const n of IK_NAMES) {
     const h = ikHandles[n], on = isIK(n);
     for (const o of [h.target, h.pole, h.line, h.hitT, h.hitP]) o.visible = false;
     if (!on) continue;
     h.target.visible = h.pole.visible = h.line.visible = true;
-    const T = root.localToWorld(ikState[n].target.clone());
+    const T = ikDisplayTargetWorld(n, new THREE.Vector3()); // 腕は手の少し先、脚は足首
     h.target.position.copy(T); h.hitT.position.copy(T);
     h.target.quaternion.copy(rootWorldQuat(_ikQ).multiply(ikState[n].rot));
     const P = ikPolePosition(n, new THREE.Vector3());
@@ -1402,8 +1505,10 @@ function ikPointerDown(evt) {
   const h = ikHandles[hit.limb];
   const startWorld = (hit.kind === "target" ? h.target : h.pole).position.clone();
   const st = ikState[hit.limb];
+  // 表示用の■と、IK計算用ターゲット(手首)とのずれ。ドラッグ中はこのずれを保ったまま手首のターゲットを動かす
+  const displayOffset = hit.kind === "target" ? startWorld.clone().sub(root.localToWorld(st.target.clone())) : new THREE.Vector3();
   ikDrag = {
-    ...hit, key: viewAt(evt.clientX, evt.clientY), startX: evt.clientX, startY: evt.clientY, startWorld, moved: false,
+    ...hit, key: viewAt(evt.clientX, evt.clientY), startX: evt.clientX, startY: evt.clientY, startWorld, displayOffset, moved: false,
     before: { target: st.target.toArray(), rot: st.rot.toArray(), pole: st.pole.toArray(), chain: ikChainPose(hit.limb) },
   };
   ikSelected = { limb: hit.limb, kind: hit.kind };
@@ -1422,6 +1527,7 @@ function ikPointerMove(evt) {
   const [A, B, C] = ikChain(ikDrag.limb);
   const pa = A.getWorldPosition(new THREE.Vector3());
   if (ikDrag.kind === "target") {
+    p.sub(ikDrag.displayOffset); // 表示用の■の位置 → IK計算用ターゲット(手首)の位置
     // 届かない位置へは動かさない(届く範囲のいちばん近い位置に制限)
     const l = pa.distanceTo(B.getWorldPosition(new THREE.Vector3())) + B.getWorldPosition(new THREE.Vector3()).distanceTo(C.getWorldPosition(new THREE.Vector3()));
     const v = p.clone().sub(pa);
@@ -1474,7 +1580,7 @@ function setIkMode(limb, mode) {
   refreshIkUI();
 }
 function ikOnModelChanged() {
-  for (const n of IK_NAMES) ikState[n].mode = "FK";
+  for (const n of IK_NAMES) { ikState[n].mode = "FK"; delete ikHandGeom[n]; }
   ikSelected = null; ikDrag = null;
   refreshIkUI();
 }
@@ -1506,6 +1612,34 @@ function refreshIkUI() {
     row.appendChild(seg);
     ikRowsEl.appendChild(row);
   }
+  syncIkHandUI();
+}
+const ikHandAutoEl = document.getElementById("ikHandAuto");
+const ikHandOffsetEl = document.getElementById("ikHandOffset");
+const ikHandUnitEl = document.getElementById("ikHandUnit");
+function syncIkHandUI() {
+  if (!ikHandAutoEl) return;
+  ikHandAutoEl.checked = ikHandSettings.auto;
+  ikHandOffsetEl.value = String(ikHandSettings.auto ? ikHandSettings.ratio : ikHandSettings.meters);
+  ikHandOffsetEl.step = ikHandSettings.auto ? "0.05" : "0.01";
+  ikHandUnitEl.textContent = ikHandSettings.auto ? "手首→指先の長さの倍率(1で指先)" : "前腕の延長方向へのずれ(m)";
+}
+if (ikHandAutoEl) {
+  ikHandAutoEl.addEventListener("change", () => { ikHandSettings.auto = ikHandAutoEl.checked; saveIkHandSettings(); syncIkHandUI(); });
+  ikHandOffsetEl.addEventListener("change", () => {
+    const v = parseFloat(ikHandOffsetEl.value);
+    if (Number.isFinite(v)) {
+      if (ikHandSettings.auto) ikHandSettings.ratio = THREE.MathUtils.clamp(v, 0, 3);
+      else ikHandSettings.meters = THREE.MathUtils.clamp(v, 0, 0.5);
+      saveIkHandSettings();
+    }
+    syncIkHandUI();
+  });
+  document.getElementById("ikHandReset").addEventListener("click", () => {
+    Object.assign(ikHandSettings, IK_HAND_DEFAULTS);
+    saveIkHandSettings();
+    syncIkHandUI();
+  });
 }
 if (ikBtn) {
   ikBtn.addEventListener("click", () => {
@@ -3672,6 +3806,7 @@ requestAnimationFrame(render);
 // skeleton/allBonesはGLBインポート/ボクサーへの差し替えのたびに作り
 // 直される(let)ため、スナップショットではなくgetterで常に最新の値を返す
 window.__ik = {
+  handSettings: ikHandSettings, handGeom: ikHandGeom, displayTarget: (l) => ikDisplayTargetWorld(l, new THREE.Vector3()), resolve: ikResolveBone,
   state: ikState, setMode: setIkMode, solve: ikSolve, sync: ikSyncFromPose, chain: ikChain, handles: ikHandles,
   get selected() { return ikSelected; },
 };
