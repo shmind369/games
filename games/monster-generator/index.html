@@ -17,8 +17,8 @@
    LAYOUT portrait: header / name window / preview with overlaid windows / tab windows / option window / action windows; wide screens put the panel beside the preview */
 :root{color-scheme:dark;--ink:#fff;--sub:#b9b9c8;--sel:#ffe45c;--hot:#ff9b4a;--win:#000;--bg:#0b0b16}
 *{box-sizing:border-box;min-width:0}
-html,body{height:100%;margin:0;touch-action:manipulation;-webkit-text-size-adjust:100%}
-button,a,label,nav,header,#panel,#act,#cmd,#namebar{touch-action:manipulation;-webkit-user-select:none;user-select:none}
+html,body{height:100%;margin:0;touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}
+button,a,label,nav,header,#panel,#act,#cmd,#namebar,dialog{touch-action:pan-x pan-y;-webkit-user-select:none;user-select:none}
 input,textarea{-webkit-user-select:text;user-select:text}
 body{background:var(--bg);color:var(--ink);font:15px/1.5 "DotGothic16","Hiragino Kaku Gothic ProN","Yu Gothic",system-ui,sans-serif;letter-spacing:.04em;overflow:hidden;-webkit-tap-highlight-color:transparent}
 button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
@@ -31,12 +31,9 @@ header h1{margin:0;font-size:14px;font-weight:400;letter-spacing:.08em;white-spa
 #monId{font-size:12px;color:var(--sub);white-space:nowrap;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;flex:1 1 0;text-align:right}
 #monId b{color:var(--sel);font-size:14px;font-weight:400}
 .btn{flex:none;white-space:nowrap;min-width:44px;height:30px;padding:0 12px;font-size:13px;cursor:pointer;line-height:1}
-#namebar{grid-area:name;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:2px 8px;align-items:center;padding:4px 10px 5px}
+#namebar{grid-area:name;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:center;padding:4px 10px 5px}
 #nameIn{min-height:34px;padding:2px 10px;font-size:20px;border-width:0;box-shadow:none;background:transparent;color:var(--ink);border-radius:0;letter-spacing:.08em}
 #nameIn:focus{outline:2px dotted var(--sel);outline-offset:2px}
-#nameMode{font-size:12px;color:var(--sub);white-space:nowrap}
-#nameMode::before{content:"[";} #nameMode::after{content:"]";}
-#nameMode[data-m=manual]{color:var(--hot)}
 #btnShuffle{height:34px;min-width:46px;font-size:12px;letter-spacing:0;padding:0 8px}
 #view{grid-area:view;min-height:160px;position:relative;background:#1a1a2e;overflow:hidden;touch-action:none;border:3px solid #fff;border-radius:8px;box-shadow:0 0 0 2px #000;isolation:isolate}
 #view canvas{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:1}
@@ -124,8 +121,7 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
   </header>
   <div id="namebar">
     <input id="nameIn" maxlength="40" aria-label="モンスター名" autocomplete="off">
-    <span id="nameMode" data-m="auto">自動</span>
-    <button class="btn" id="btnShuffle" aria-label="名前をシャッフル" title="名前をシャッフル">シャッフル</button>
+    <button class="btn" id="btnShuffle" aria-label="名前をシャッフル" title="名前をシャッフル">ネームシャッフル</button>
     <div id="rigTag"></div>
   </div>
   <div id="view">
