@@ -570,6 +570,7 @@
         <div class="menuSection">IK / FK(腕・脚)</div>
         <div id="ikRows"></div>
         <div class="menuSection">手のIKターゲット</div>
+        <label class="setRow"><span>手首を前腕に追従<small>ON: 手首の角度を保ち、ターゲットを動かすと手先も一緒に動く / OFF: 手の向きを空間に固定</small></span><input type="checkbox" id="ikWristFollow" class="switch"></label>
         <label class="setRow"><span>Auto Hand Alignment<small>手のメッシュから手の向き・長さを求めて、■を手の少し先に表示</small></span><input type="checkbox" id="ikHandAuto" class="switch"></label>
         <label class="setRow"><span>Hand Target Offset<small id="ikHandUnit">手首→指先の長さの倍率(1で指先)</small></span><input type="number" id="ikHandOffset" step="0.05" min="0" inputmode="decimal"></label>
         <div class="setRow"><span>Offset Reset<small>初期値(自動ON・1.15)に戻す</small></span><span class="cw"><button id="ikHandReset" class="cut menuBtn" type="button"><span>リセット</span></button></span></div>
