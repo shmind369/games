@@ -1,0 +1,122 @@
+// 女の子キャラ(anime_girl.glb)に攻撃モーション(JSONのポーズアニメ)をつけて、手足の先が車に当たったら strike() を呼ぶ
+// ・ポーズアニメは humanoid-gltf-exporter で作った形式({keyframes:[{time, pose:{ボーン名:[x,y,z,w]}, modelPosition}]})
+// ・手足の先は毎フレーム「前フレームの位置→今の位置」の線分で車にレイキャストして当たり判定する
+import * as THREE from "three";
+import { GLTFLoader } from "./vendor/loaders/GLTFLoader.js";
+
+const ATTACKS = {
+  jab: { label: "ジャブ", file: "leftJab", tip: "LeftHand", end: 0.67, power: 1, speed: 1 },
+  punch: { label: "ストレート", file: "leftPunch", tip: "LeftHand", end: 0.85, power: 1.5, speed: 1 },
+  low: { label: "ローキック", file: "rightLowKick", tip: "RightFoot", end: 1.05, power: 2, speed: 1 },
+  high: { label: "ハイキック", file: "rightHighKick", tip: "RightFoot", end: 1.33, power: 3, speed: 1 },
+};
+const BLEND_IN = 0.12, BLEND_OUT = 0.25;
+
+export async function createFighter({ scene, strike, getTargets, scale = 0.4, onHit }) {
+  const loadJson = (n) => fetch(`./assets/animations/${n}.json`).then((r) => r.json());
+  const gltf = await new GLTFLoader().loadAsync("./assets/anime_girl.glb");
+  const stance = (await loadJson("fightStance")).keyframes[0];
+  const model = gltf.scene;
+  const root = new THREE.Group();
+  root.add(model);
+  root.scale.setScalar(scale);
+  root.rotation.y = Math.PI; // モデルは+zを向いているので、車(-z側)のほうへ向ける
+  scene.add(root);
+  const bones = {};
+  model.traverse((o) => { if (o.isBone || o.name) bones[o.name] = o; });
+  model.traverse((o) => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } });
+
+  const anims = {};
+  for (const [id, a] of Object.entries(ATTACKS)) {
+    const json = await loadJson(a.file);
+    // 構え → (ブレンド) → 攻撃 → (ブレンド) → 構え、になるようにキーフレーム列を組む
+    const ks = [{ time: 0, pose: stance.pose, mp: stance.modelPosition }];
+    for (const k of json.keyframes) if (k.time <= a.end + 1e-6) ks.push({ time: k.time + BLEND_IN, pose: k.pose, mp: k.modelPosition });
+    const last = ks[ks.length - 1];
+    ks.push({ time: last.time + BLEND_OUT, pose: stance.pose, mp: stance.modelPosition });
+    anims[id] = { ...a, keys: ks, duration: ks[ks.length - 1].time };
+  }
+
+  const qa = new THREE.Quaternion(), qb = new THREE.Quaternion();
+  const mpv = new THREE.Vector3();
+  function applyPose(keys, t) {
+    let i = 0;
+    while (i < keys.length - 2 && keys[i + 1].time <= t) i++;
+    const k0 = keys[i], k1 = keys[Math.min(i + 1, keys.length - 1)];
+    const al = k1.time > k0.time ? Math.min(1, Math.max(0, (t - k0.time) / (k1.time - k0.time))) : 0;
+    for (const name of Object.keys(k0.pose)) {
+      const b = bones[name], p0 = k0.pose[name], p1 = k1.pose[name] || p0;
+      if (!b) continue;
+      qa.set(p0[0], p0[1], p0[2], p0[3]); qb.set(p1[0], p1[1], p1[2], p1[3]);
+      b.quaternion.copy(qa.slerp(qb, al));
+    }
+    // modelPosition(モデル全体の移動)も、値のあるキー同士で補間
+    const a0 = keys.slice(0, i + 1).reverse().find((k) => k.mp), a1 = keys.slice(i + 1).find((k) => k.mp);
+    if (a0 && a1) { const d = a1.time - a0.time, f = d > 0 ? Math.min(1, Math.max(0, (t - a0.time) / d)) : 0; mpv.set(...a0.mp).lerp(new THREE.Vector3(...a1.mp), f); }
+    else if (a0 || a1) mpv.set(...(a0 || a1).mp); else mpv.set(0, 0, 0);
+    model.position.copy(mpv);
+  }
+  const stanceKeys = [{ time: 0, pose: stance.pose, mp: stance.modelPosition }, { time: 1, pose: stance.pose, mp: stance.modelPosition }];
+
+  const tipPos = (id) => { // 手足の先のワールド座標
+    const a = anims[id], b = bones[a.tip], v = new THREE.Vector3();
+    b.getWorldPosition(v);
+    return v;
+  };
+
+  // 各攻撃で手足の先がどこまで前へ届くかを測る(立つ位置を決めるため)
+  function measure(id) {
+    const a = anims[id], saved = { p: root.position.clone(), r: root.rotation.y, s: root.scale.x };
+    root.position.set(0, 0, 0); root.rotation.y = 0; root.updateMatrixWorld(true);
+    let best = { z: -1e9 };
+    for (let t = 0; t <= a.duration; t += 1 / 60) {
+      applyPose(a.keys, t); model.updateMatrixWorld(true);
+      const p = tipPos(id);
+      if (p.z > best.z) best = { z: p.z, x: p.x, y: p.y, t };
+    }
+    root.position.copy(saved.p); root.rotation.y = saved.r; root.updateMatrixWorld(true);
+    return best;
+  }
+
+  const raycaster = new THREE.Raycaster();
+  let cur = null, prevTip = null, cooldown = 0, hitStop = 0;
+  applyPose(stanceKeys, 0);
+
+  function play(id) {
+    if (cur) return false;
+    cur = { id, t: 0, hit: false };
+    prevTip = null;
+    return true;
+  }
+
+  const dir = new THREE.Vector3();
+  function update(dt) {
+    if (hitStop > 0) { hitStop -= dt; return; }
+    if (!cur) return;
+    const a = anims[cur.id];
+    cur.t += dt * a.speed;
+    applyPose(a.keys, Math.min(cur.t, a.duration));
+    root.updateMatrixWorld(true);
+    const p = tipPos(cur.id);
+    cooldown -= dt;
+    if (prevTip && cooldown <= 0) {
+      dir.copy(p).sub(prevTip);
+      const len = dir.length();
+      if (len > 1e-4) {
+        dir.divideScalar(len);
+        raycaster.set(prevTip, dir); raycaster.far = len + 0.02;
+        const hits = raycaster.intersectObjects(getTargets(), false);
+        if (hits.length) {
+          strike(hits[0], dir.clone(), a.power);
+          cooldown = 0.3; hitStop = 0.06 + 0.02 * a.power;
+          cur.hit = true;
+          if (onHit) onHit(cur.id, hits[0]);
+        }
+      }
+    }
+    prevTip = p;
+    if (cur.t >= a.duration) { applyPose(stanceKeys, 0); cur = null; prevTip = null; }
+  }
+
+  return { root, model, bones, anims, ATTACKS, play, update, measure, get busy() { return !!cur; } };
+}

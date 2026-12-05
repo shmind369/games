@@ -1,0 +1,160 @@
+{
+ "formatVersion": 1,
+ "type": "humanoid-pose-animation",
+ "name": "fightStance",
+ "fps": 30,
+ "totalFrames": 30,
+ "durationSeconds": 1.0,
+ "boneNames": [
+  "Hips",
+  "Spine",
+  "Chest",
+  "Neck",
+  "Head",
+  "LeftShoulder",
+  "LeftUpperArm",
+  "LeftForearm",
+  "LeftHand",
+  "RightShoulder",
+  "RightUpperArm",
+  "RightForearm",
+  "RightHand",
+  "LeftUpperLeg",
+  "LeftLowerLeg",
+  "LeftFoot",
+  "RightUpperLeg",
+  "RightLowerLeg",
+  "RightFoot"
+ ],
+ "keyframes": [
+  {
+   "frame": 0,
+   "time": 0.0,
+   "pose": {
+    "Hips": [
+     0.0,
+     -0.19081,
+     0.0,
+     0.98163
+    ],
+    "Spine": [
+     0.04351,
+     -0.06969,
+     -0.00304,
+     0.99661
+    ],
+    "Chest": [
+     0.02611,
+     -0.06973,
+     -0.00183,
+     0.99722
+    ],
+    "Neck": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "Head": [
+     -0.10185,
+     0.22372,
+     -0.02351,
+     0.96903
+    ],
+    "LeftShoulder": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "LeftUpperArm": [
+     -0.39465,
+     0.0984,
+     0.22101,
+     0.88641
+    ],
+    "LeftForearm": [
+     -0.85717,
+     0.0,
+     0.0,
+     0.51504
+    ],
+    "LeftHand": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "RightShoulder": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "RightUpperArm": [
+     -0.18664,
+     -0.03967,
+     -0.20409,
+     0.96018
+    ],
+    "RightForearm": [
+     -0.80902,
+     0.0,
+     0.0,
+     0.58779
+    ],
+    "RightHand": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "LeftUpperLeg": [
+     -0.18895,
+     0.02656,
+     0.13662,
+     0.97207
+    ],
+    "LeftLowerLeg": [
+     0.34202,
+     0.0,
+     0.0,
+     0.93969
+    ],
+    "LeftFoot": [
+     -0.15622,
+     -0.00819,
+     -0.05169,
+     0.98633
+    ],
+    "RightUpperLeg": [
+     0.12002,
+     0.02116,
+     -0.17235,
+     0.97747
+    ],
+    "RightLowerLeg": [
+     0.30902,
+     0.0,
+     0.0,
+     0.95106
+    ],
+    "RightFoot": [
+     -0.42159,
+     0.02948,
+     0.06322,
+     0.9041
+    ]
+   },
+   "modelPosition": [
+    0,
+    -0.081,
+    0.02
+   ],
+   "morph": {
+    "HandGrip": 1.0,
+    "HandRelax": 0.0
+   }
+  }
+ ]
+}
