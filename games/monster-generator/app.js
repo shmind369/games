@@ -41,7 +41,7 @@
   let fitInfo = { center: new THREE.Vector3(0, 1, 0), radius: 1.5 };
   function fitDistance() {
     const vf = camera.fov * Math.PI / 180, hf = 2 * Math.atan(Math.tan(vf / 2) * camera.aspect);
-    return fitInfo.radius * 1.5 / Math.sin(Math.min(vf, hf) / 2);   // a little roomy: the windows overlay the top and bottom of the view
+    return fitInfo.radius * 1.2 / Math.sin(Math.min(vf, hf) / 2);
   }
   function resetView() {
     const d = fitDistance(), c = fitInfo.center;
@@ -185,7 +185,7 @@
     // frame by height and by horizontal spread (seen from a 3/4 view), not by the loose bounding sphere
     fitInfo = { center: box.getCenter(new THREE.Vector3()).add(new THREE.Vector3(0, sz.y * 0.04, 0)), radius: Math.max(0.8, sz.y / 2, Math.hypot(sz.x, sz.z) * 0.4) };
     stage.scale.setScalar(Math.max(1.1, sph.radius * 0.8)); stage.position.set(sph.center.x * 0.2, 0, sph.center.z * 0.5);
-    $('rigTag').innerHTML = `<span class="h">ほねぐみ</span><span class="s">${esc(rig.sub)}</span><span class="e">(${esc(rig.name)})</span>`;
+    $('rigTag').textContent = `ほねぐみ：${rig.sub}（${rig.name}）`;
   }
   function makeClip(rig, name, rest) {
     const A = rig.anim[name], N = Math.max(12, Math.round(A.duration * 20)), per = {};
