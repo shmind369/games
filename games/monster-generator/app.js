@@ -7,7 +7,9 @@
   const $ = id => document.getElementById(id);
   const ASSET = 'assets/', STORE = 'monstergen.codex.v1';
   ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
-  // (touch-action: manipulation in the CSS already turns off double-tap zoom, so fast repeated taps still reach the buttons)
+  // The page itself never zooms: touch-action (CSS) allows only panning outside the field, and a two-finger touch outside the field is cancelled here
+  // as well (iOS Safari ignores user-scalable=no). Inside the 3D field (#view) pinch still zooms the camera.
+  document.addEventListener('touchmove', e => { if (e.touches.length > 1 && !(e.target.closest && e.target.closest('#view'))) e.preventDefault(); }, { passive: false });
   document.addEventListener('dblclick', e => { if (!/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) e.preventDefault(); }, { passive: false });
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const pad = n => String(n).padStart(5, '0');
@@ -404,19 +406,17 @@
   function randomize() {
     const keep = state && state.name.mode === 'manual' ? state.name : null;
     state = generate(1 + Math.floor(Math.random() * 99999)); edited = false;
-    if (keep) { state.name = keep; toast('手動でつけた名前はそのままです(「シャッフル」で自動の名前に戻せます)'); }
+    if (keep) { state.name = keep; toast('手動でつけた名前はそのままです(「ネームシャッフル」で自動の名前に戻せます)'); }
     renderId(); renderPanel(); show({ fit: true });
   }
   /* ----- name: auto / shuffle / manual, independent of the appearance ----- */
   function renderName() {
     const inp = $('nameIn'); if (document.activeElement !== inp) inp.value = nameText(state);
-    $('nameMode').textContent = state.name.mode === 'manual' ? '手動' : '自動'; $('nameMode').dataset.m = state.name.mode;
   }
   $('btnShuffle').onclick = () => { state = Object.assign({}, state, { name: newName() }); renderName(); };
   $('nameIn').addEventListener('input', e => {
     const v = e.target.value.trim();
     state = Object.assign({}, state, { name: v ? { mode: 'manual', text: e.target.value.slice(0, 40), seed: state.name.seed } : { mode: 'auto', seed: state.name.seed } });
-    $('nameMode').textContent = state.name.mode === 'manual' ? '手動' : '自動'; $('nameMode').dataset.m = state.name.mode;
   });
   $('nameIn').addEventListener('blur', renderName);
   function loadConfig(obj, quiet) {
