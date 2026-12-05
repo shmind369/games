@@ -1,11 +1,11 @@
 /* Native (iOS) bridge: ads + file saving. Does nothing in a normal browser.
  *
- * The web app is wrapped with Capacitor (see mobile/). When it runs inside that app, window.Capacitor reports a native platform and this file
+ * The web app is wrapped with Capacitor (the iOS project lives in the dungeon-fps repository, monster-ios-app/). When it runs inside that app, window.Capacitor reports a native platform and this file
  *   - asks for consent (Google UMP) and tracking permission (Apple ATT) and starts the ads SDK (AdMob),
  *   - shows an adaptive banner at the bottom and keeps the page layout clear of it (CSS variable --ad-h),
  *   - shows a full-screen ad now and then, only after a few "big" actions and never right after launch or in the middle of a dialog,
  *   - saves / shares files (JSON, GLB) through the iOS share sheet, because downloads via <a download> do not work in the WebView.
- * Replace the test ids below before release (mobile/README.md explains how). */
+ * Replace the test ids below before release (see monster-ios-app/README.md in the dungeon-fps repository). */
 (function () {
   'use strict';
   const CFG = {
@@ -17,7 +17,7 @@
     interstitialMinGapSec: 150,                      // ... and at least this many seconds apart ...
     interstitialFirstAfterSec: 90,                   // ... and not before this many seconds after launch
     tagForChildDirectedTreatment: false,             // set true if the app is aimed at children (limits ad content and tracking)
-    maxAdContentRating: 'T',                         // G / PG / T / MA
+    maxAdContentRating: 'Teen',                      // General / ParentalGuidance / Teen / MatureAudience
   };
   const cap = window.Capacitor;
   const isNative = !!(cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform());
@@ -50,9 +50,10 @@
     state.ready = true;
     A.addListener('bannerAdSizeChanged', s => { if (state.bannerOn) setAdHeight(s && s.height); });
     A.addListener('bannerAdFailedToLoad', () => { state.bannerOn = false; setAdHeight(0); });
-    A.addListener('onAdDismissed', () => { state.interstitialReady = false; prepareInterstitial(); });
-    A.addListener('onAdFailedToLoad', () => { state.interstitialReady = false; });
-    A.addListener('onAdLoaded', () => { state.interstitialReady = true; });
+    A.addListener('interstitialAdDismissed', () => { state.interstitialReady = false; prepareInterstitial(); });
+    A.addListener('interstitialAdFailedToShow', () => { state.interstitialReady = false; prepareInterstitial(); });
+    A.addListener('interstitialAdFailedToLoad', () => { state.interstitialReady = false; });
+    A.addListener('interstitialAdLoaded', () => { state.interstitialReady = true; });
     showBanner(); prepareInterstitial();
   }
   async function showBanner() {

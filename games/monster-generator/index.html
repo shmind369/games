@@ -24,7 +24,7 @@ button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
 .win,header,#namebar,#modes button,#resetView,nav#tabs button,#panel,.sec,#act button,.btn,.chip,.mini,.card,#toast,#loading,dialog,.dlg textarea,.dlg .btns button,.dlg label.file,.field input,.field select,.field textarea,#nameIn{
   background:var(--win);color:var(--ink);border:3px solid #fff;border-radius:8px;box-shadow:0 0 0 2px #000,inset 0 0 0 2px #000,inset 0 0 0 3px #fff}
 #app{height:100%;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto auto auto auto;grid-template-areas:"head" "name" "view" "cmd" "tabs" "panel" "act";gap:6px;padding:max(6px,env(safe-area-inset-top,0px)) max(8px,env(safe-area-inset-right,0px)) max(8px,env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px))}
-:root{--ad-h:0px;--ad-inset:0px}   /* --ad-h: height of the banner ad (native app only); --ad-inset: extra space under it if the banner sits above the home indicator */
+:root{--ad-h:0px;--ad-inset:env(safe-area-inset-bottom,0px)}   /* --ad-h: height of the banner ad (native app only). The banner sits just above the home-indicator area, so the page also leaves --ad-inset (the safe area) below its content */
 body.has-ad #app{padding-bottom:calc(var(--ad-h) + var(--ad-inset) + 6px)}
 body.native{overscroll-behavior:none;-webkit-touch-callout:none}
 header{grid-area:head;display:flex;align-items:center;gap:10px;padding:0 10px;min-height:36px}
