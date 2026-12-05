@@ -426,7 +426,8 @@
     renderId(); renderPanel(); show({ fit: true });
     if (!quiet) toast(missing.length ? `見つからない項目(${missing.join(', ')})は初期値に置き換えました` : 'モンスターを再現しました');
   }
-  $('btnRandom').onclick = randomize;
+  const nat = k => { try { window.NativeApp && NativeApp.onAction(k); } catch (e) {} };   // lets the iOS app count big actions (full-screen ads are paced by it)
+  $('btnRandom').onclick = () => { randomize(); nat('random'); };
 
   /* ================= Codex (saved monsters) ================= */
   const readCodex = () => { try { return JSON.parse(localStorage.getItem(STORE) || '[]'); } catch (e) { return []; } };
@@ -447,7 +448,7 @@
     const ok = writeCodex(list.slice(0, 40));
     $('saveNote').textContent = ok ? 'この端末のブラウザに保存しました。ヘッダーの「図鑑」からいつでも再現できます。下のJSONを控えておけば、別の端末でも同じ個体を作れます。'
       : 'ブラウザへの保存ができない環境です。下のJSONを控えておけば、「図鑑」から同じ個体を再現できます。';
-    $('jsonOut').value = JSON.stringify(cfg, null, 2); $('dlgSave').showModal();
+    $('jsonOut').value = JSON.stringify(cfg, null, 2); $('dlgSave').showModal(); nat('save');
   };
   $('btnCloseSave').onclick = () => $('dlgSave').close();
   $('btnCopyJson').onclick = async () => { try { await navigator.clipboard.writeText($('jsonOut').value); toast('コピーしました'); } catch (e) { $('jsonOut').select(); toast('選択しました。長押しでコピーしてください'); } };
@@ -479,6 +480,10 @@
   let dl = null;
   if (window.claude && typeof window.claude.use === 'function') window.claude.use('downloads').then(x => dl = x).catch(() => {});
   async function saveFile(name, data, mime) {
+    if (window.NativeApp && NativeApp.isNative) {       // iOS app: share sheet (Save to Files, AirDrop...)
+      const r = await NativeApp.saveFile(name, data, mime);
+      toast(r === true ? `${name} を出力しました` : r === null ? '保存をキャンセルしました' : '保存できませんでした'); return;
+    }
     if (dl) {
       let fname = name, payload = data;
       if (/\.glb$/i.test(name)) { fname = name.replace(/\.glb$/i, '.zip'); payload = zipStore(name, new Uint8Array(data)); }
@@ -518,7 +523,7 @@
     }));
   }
   $('btnGlb').onclick = async () => {
-    try { const buf = await exportGLB(); saveFile(exportConfig().id + '.glb', buf, 'model/gltf-binary'); }
+    try { const buf = await exportGLB(); await saveFile(exportConfig().id + '.glb', buf, 'model/gltf-binary'); nat('glb'); }
     catch (e) { console.error(e); toast('GLBの出力に失敗しました'); }
   };
 

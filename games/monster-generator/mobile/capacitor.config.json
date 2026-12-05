@@ -1,0 +1,11 @@
+{
+  "appId": "com.example.monstergenerator",
+  "appName": "Monster Generator",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0b0b16",
+    "scrollEnabled": false,
+    "allowsLinkPreview": false
+  }
+}
