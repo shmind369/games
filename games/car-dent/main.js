@@ -940,10 +940,70 @@ async function initFighter() {
     box.appendChild(b);
   }
   window.__dent.fighter = fighter;
+  setupMove(reach - 0.035);
   // 車とキャラの両方が見える位置にカメラを置き直す
   controls.target.set(0.0, 0.14, 0.2);
   camera.position.copy(controls.target).add(new THREE.Vector3(0.95, 0.4, 0.55).normalize().multiplyScalar(carSize * (camera.aspect < 1 ? 1.25 : 1.0)));
   controls.update();
+}
+// ---------- キャラの移動(スティック / 矢印・WASDキー) ----------
+const MOVE_SPEED = 0.35; // 1秒に進む距離(車の幅あたり)
+let moveBox = null, moveGap = 0.1, moveVec = { x: 0, y: 0 }; // y: 上が正(画面の奥)
+const keys = new Set();
+function setupMove(gap) {
+  moveGap = gap;
+  moveBox = new THREE.Box3();
+  for (const mm of carMeshes) { mm.updateMatrixWorld(true); moveBox.expandByObject(mm); }
+  const joy = document.getElementById("joy"), knob = joy.firstElementChild, panel = document.getElementById("panel");
+  const place = () => { joy.style.bottom = `${panel.offsetHeight + 28}px`; };
+  place(); addEventListener("resize", place);
+  let pid = null;
+  const upd = (e) => {
+    const r = joy.getBoundingClientRect(), R = r.width / 2;
+    let dx = e.clientX - (r.left + R), dy = e.clientY - (r.top + R);
+    const l = Math.hypot(dx, dy), k = l > R * 0.8 ? (R * 0.8) / l : 1; dx *= k; dy *= k;
+    knob.style.transform = `translate(${dx}px, ${dy}px)`;
+    moveVec.x = dx / (R * 0.8); moveVec.y = -dy / (R * 0.8);
+  };
+  const end = () => { pid = null; moveVec.x = moveVec.y = 0; knob.style.transform = ""; };
+  joy.addEventListener("pointerdown", (e) => { pid = e.pointerId; joy.setPointerCapture(pid); upd(e); e.preventDefault(); });
+  joy.addEventListener("pointermove", (e) => { if (e.pointerId === pid) upd(e); });
+  joy.addEventListener("pointerup", end); joy.addEventListener("pointercancel", end);
+  addEventListener("keydown", (e) => keys.add(e.key.toLowerCase())); addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+}
+const _mf = new THREE.Vector3(), _mr = new THREE.Vector3();
+function stepMove(dt) {
+  if (!fighter || !moveBox) return;
+  let ix = moveVec.x, iy = moveVec.y;
+  if (keys.has("arrowleft") || keys.has("a")) ix -= 1; if (keys.has("arrowright") || keys.has("d")) ix += 1;
+  if (keys.has("arrowup") || keys.has("w")) iy += 1; if (keys.has("arrowdown") || keys.has("s")) iy -= 1;
+  const root = fighter.root, p = root.position, B = moveBox;
+  const mag = Math.min(1, Math.hypot(ix, iy));
+  if (mag > 0.05 && !fighter.busy) {
+    // 画面の奥・右の向きをカメラから決める
+    camera.getWorldDirection(_mf); _mf.y = 0; if (_mf.lengthSq() < 1e-6) _mf.set(0, 0, -1); _mf.normalize();
+    _mr.set(-_mf.z, 0, _mf.x);
+    const sp = MOVE_SPEED * carSize * dt / mag;
+    p.x += (_mf.x * iy + _mr.x * ix) * sp; p.z += (_mf.z * iy + _mr.z * ix) * sp;
+  }
+  // 車の外側(手足が届く距離を保つ)・遠くへ行きすぎない
+  const cx = Math.max(B.min.x, Math.min(B.max.x, p.x)), cz = Math.max(B.min.z, Math.min(B.max.z, p.z));
+  let dx = p.x - cx, dz = p.z - cz, d = Math.hypot(dx, dz);
+  if (d < 1e-6) { // 箱の中: 一番近い面から押し出す
+    const o = [p.x - B.min.x, B.max.x - p.x, p.z - B.min.z, B.max.z - p.z], i = o.indexOf(Math.min(...o));
+    dx = [-1, 1, 0, 0][i]; dz = [0, 0, -1, 1][i]; d = 0;
+  } else { dx /= d; dz /= d; }
+  const dmax = moveGap + carSize * 0.12; // 離れすぎると攻撃が届かないので、車のまわりの帯の中だけ動ける
+  const dd = Math.min(dmax, Math.max(moveGap, d));
+  if (dd !== d) { p.x = cx + dx * dd; p.z = cz + dz * dd; }
+  // カメラも一緒についていく
+  if (stepMove.px !== undefined) { const mx = p.x - stepMove.px, mz = p.z - stepMove.pz; controls.target.x += mx; controls.target.z += mz; camera.position.x += mx; camera.position.z += mz; }
+  stepMove.px = p.x; stepMove.pz = p.z;
+  // 車の方を向く(なめらかに回る)
+  const tx = Math.max(B.min.x, Math.min(B.max.x, p.x)) - p.x, tz = Math.max(B.min.z, Math.min(B.max.z, p.z)) - p.z;
+  const want = Math.hypot(tx, tz) > 1e-4 ? Math.atan2(tx, tz) : root.rotation.y;
+  let da = want - root.rotation.y; da = Math.atan2(Math.sin(da), Math.cos(da));
+  root.rotation.y += da * Math.min(1, dt * 12);
 }
 const FIGHTER_SCALE = 0.22, FIGHTER_X = 0.0; // 車の高さ(約0.26)に対して、パンチが窓〜ドアの高さに届く大きさ
 
@@ -965,7 +1025,7 @@ function adaptResolution(rawDt, now) {
 function frame() {
   const now = performance.now(), rawDt = (now - lastT) / 1000, dt = Math.min(0.05, rawDt); lastT = now;
   if (rawDt < 0.5) adaptResolution(rawDt, now);
-  if (fighter) fighter.update(dt);
+  if (fighter) { stepMove(dt); fighter.update(dt); }
   stepWheels(dt);
   stepShards(dt);
   controls.update();

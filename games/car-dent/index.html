@@ -18,6 +18,8 @@
     #panel input[type=range] { flex: 1; min-width: 80px; accent-color: #ffb43a; }
     #panel button { height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(255,210,90,0.6); background: #2a2010; color: #ffd25a; font: 800 13px/1 inherit; }
     #attacks { display: flex; gap: 8px; align-items: center; flex: 1 1 100%; flex-wrap: wrap; }
+    #joy { position: fixed; left: 18px; width: 110px; height: 110px; border-radius: 50%; background: rgba(255,255,255,0.08); border: 2px solid rgba(255,255,255,0.25); touch-action: none; user-select: none; -webkit-user-select: none; }
+    #joy i { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(255,210,90,0.8); pointer-events: none; }
     #attacks span { font-size: 12px; font-weight: 700; color: #a9b4cc; }
     #attacks button { border-color: rgba(255,120,120,0.6); background: #2a1414; color: #ff9a8a; }
     #count { font-size: 12px; color: #a9b4cc; min-width: 64px; text-align: right; }
@@ -26,7 +28,7 @@
 </head>
 <body>
   <canvas id="game"></canvas>
-  <div id="top"><h1>CAR DENT</h1><span class="hint">タップで凹む・攻撃ボタンで殴る蹴る</span></div>
+  <div id="top"><h1>CAR DENT</h1><span class="hint">タップで凹む・攻撃ボタンで殴る蹴る・左下のスティックで移動</span></div>
   <div id="loading">モデルを読み込み中…</div>
   <div id="panel">
     <label>強さ <input type="range" id="strength" min="0.2" max="2" step="0.05" value="1" /></label>
@@ -35,6 +37,7 @@
     <button id="reset" type="button">元に戻す</button>
     <div id="attacks"><span>攻撃</span></div>
   </div>
+  <div id="joy" aria-label="キャラ移動"><i></i></div>
   <script type="importmap">
     { "imports": { "three": "./vendor/three.module.min.js" } }
   </script>
