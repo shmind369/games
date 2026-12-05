@@ -48,11 +48,14 @@ resize();
 
 // ---------- モデルの読み込み ----------
 const carMeshes = []; // 変形させるメッシュ
+const wheels = []; // 外れるタイヤ
+let carRoot = null;
 let carSize = 1; // 車の全長(凹みの大きさの基準)
 const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
 loader.load("./assets/blue_sedan.glb", (gltf) => {
   const car = gltf.scene;
+  carRoot = car;
   // 床の上・原点中心に置く
   const box = new THREE.Box3().setFromObject(car);
   const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
@@ -60,7 +63,10 @@ loader.load("./assets/blue_sedan.glb", (gltf) => {
   carSize = Math.max(size.x, size.z);
   scene.add(car);
   car.updateMatrixWorld(true);
-  car.traverse((o) => { if (o.isMesh) prepareMesh(o); });
+  const meshes = []; car.traverse((o) => { if (o.isMesh) meshes.push(o); }); // 先に集める(タイヤの切り出しで子が増えるため)
+  meshes.forEach(prepareMesh);
+  carBaseY = car.position.y;
+  for (const w of wheels) { const c = w.getWorldPosition(new THREE.Vector3()); w.userData.sx = Math.sign(c.x); w.userData.sz = Math.sign(c.z); }
   controls.target.set(0, size.y * 0.45, 0);
   // 画面の縦横比に合わせて、車全体が収まる距離にカメラを置く
   const fit = carSize * (camera.aspect < 1 ? 1.25 / camera.aspect : 1.35);
@@ -173,6 +179,172 @@ function makeDentWeights(mesh, g, group, groupCount) {
   return w;
 }
 
+// ---------- タイヤ(別パーツに切り出して、何発か叩くと外れる) ----------
+const WHEEL_HP = 3;
+// メッシュの中で他と繋がっていない「小さな円盤状の塊」(=タイヤ+ホイール)を探して、別のメッシュにする
+function splitWheels(mesh) {
+  const g = mesh.geometry, d = mesh.userData.dent, idx = g.index.array, P = g.attributes.position;
+  const par = new Int32Array(d.groupCount).map((_, i) => i);
+  const find = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = find(d.group[idx[t]]); par[find(d.group[idx[t + 1]])] = a; par[find(d.group[idx[t + 2]])] = a;
+  }
+  const comps = new Map(); // 塊ごとに三角形を集める
+  for (let t = 0; t < idx.length; t += 3) {
+    const r = find(d.group[idx[t]]);
+    if (!comps.has(r)) comps.set(r, []);
+    comps.get(r).push(t);
+  }
+  const names = Object.keys(g.attributes), take = new Uint8Array(idx.length / 3);
+  for (const tris of comps.values()) {
+    if (tris.length < 300 || tris.length > 20000) continue;
+    const mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+    for (const t of tris) for (let k = 0; k < 3; k++) { const v = idx[t + k]; for (let c = 0; c < 3; c++) { const x = P.array[v * 3 + c]; if (x < mn[c]) mn[c] = x; if (x > mx[c]) mx[c] = x; } }
+    const ex = mx[0] - mn[0], ey = mx[1] - mn[1], ez = mx[2] - mn[2];
+    const dia = Math.max(ex, ey);
+    // 直径が車の長さの 8〜20%、厚みが直径の 60% 未満、地面に近い
+    if (dia < carSize * 0.08 || dia > carSize * 0.2 || Math.min(ex, ey) < dia * 0.8 || ez > dia * 0.6 || mn[1] > carSize * 0.02) continue;
+    const center = new THREE.Vector3((mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2);
+    const remap = new Map(), list = [], newIdx = [];
+    for (const t of tris) for (let k = 0; k < 3; k++) {
+      const v = idx[t + k];
+      if (!remap.has(v)) { remap.set(v, list.length); list.push(v); }
+      newIdx.push(remap.get(v));
+    }
+    const wg = new THREE.BufferGeometry();
+    for (const n of names) {
+      const src = g.attributes[n], sz = src.itemSize, arr = new Float32Array(list.length * sz);
+      list.forEach((v, i) => { for (let c = 0; c < sz; c++) arr[i * sz + c] = src.array[v * sz + c]; });
+      if (n === "position") for (let i = 0; i < list.length; i++) { arr[i * 3] -= center.x; arr[i * 3 + 1] -= center.y; arr[i * 3 + 2] -= center.z; }
+      wg.setAttribute(n, new THREE.BufferAttribute(arr, sz));
+    }
+    wg.setIndex(new THREE.Uint16BufferAttribute(newIdx, 1));
+    wg.computeBoundingSphere();
+    const w = new THREE.Mesh(wg, mesh.material);
+    w.position.copy(center);
+    mesh.add(w);
+    const sc = new THREE.Vector3().setFromMatrixScale(mesh.matrixWorld);
+    w.userData.wheel = { hp: WHEEL_HP, state: "on", center, radius: dia / 2 * sc.y, half: ez / 2 * sc.z, wob: 0 };
+    wheels.push(w);
+    for (const t of tris) take[t / 3] = 1;
+  }
+  if (wheels.length) { // 車体側からタイヤの三角形を取り除く
+    const keep = [];
+    for (let t = 0; t < idx.length; t += 3) if (!take[t / 3]) keep.push(idx[t], idx[t + 1], idx[t + 2]);
+    g.setIndex(new THREE.Uint32BufferAttribute(keep, 1));
+  }
+}
+
+function updateCount() {
+  const off = wheels.filter((w) => w.userData.wheel.state !== "on").length;
+  countEl.textContent = `凹み ${dentCount}` + (off ? ` / タイヤ ${off}` : "");
+}
+
+let carBaseY = 0, tiltX = 0, tiltZ = 0, tiltTargetX = 0, tiltTargetZ = 0;
+const GRAV = 3.2;
+
+function hitWheel(w) {
+  const u = w.userData.wheel;
+  if (u.state !== "on") return;
+  u.hp--;
+  u.wob = 1;
+  shake = 0.01;
+  if (navigator.vibrate) try { navigator.vibrate(u.hp > 0 ? 18 : [30, 20, 40]); } catch (e) {}
+  if (u.hp <= 0) detachWheel(w);
+}
+
+function detachWheel(w) {
+  const u = w.userData.wheel;
+  w.updateMatrixWorld(true);
+  scene.attach(w); // ワールド座標を保ったまま車から切り離す
+  u.state = "fly";
+  const out = new THREE.Vector3(0, 0, w.userData.sz || 1).applyQuaternion(w.quaternion);
+  const dir = w.userData.sx || 1; // その車輪のある側(前輪なら前方・後輪なら後方)へ転がる
+  u.v = out.multiplyScalar(0.18 + Math.random() * 0.1).add(new THREE.Vector3(dir * (0.16 + Math.random() * 0.1) * carSize, 0.8 * carSize, 0));
+  u.spin = 0;
+  u.q0 = w.quaternion.clone();
+  u.yaw = 0; u.yawRate = (Math.random() - 0.5) * 1.2;
+  u.topple = 0;
+  // 外れた側へ車体を少し傾ける
+  tiltTargetZ -= (w.userData.sx || 0) * 0.035;
+  tiltTargetX += (w.userData.sz || 0) * 0.05;
+  updateCount();
+}
+
+const _q = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _ax = new THREE.Vector3(0, 0, 1), _ay = new THREE.Vector3(0, 1, 0), _axx = new THREE.Vector3(1, 0, 0);
+function stepWheels(dt) {
+  for (const w of wheels) {
+    const u = w.userData.wheel;
+    if (u.state === "on") { // 叩かれた直後のぐらつき
+      if (u.wob > 0.002) {
+        u.wob *= 0.88;
+        w.position.set(u.center.x + (Math.random() - 0.5) * 0.006 * u.wob, u.center.y + (Math.random() - 0.5) * 0.006 * u.wob, u.center.z + (Math.random() - 0.5) * 0.006 * u.wob);
+      } else if (u.wob > 0) { u.wob = 0; w.position.copy(u.center); }
+      continue;
+    }
+    if (u.state === "done") continue;
+    const r = u.radius;
+    if (u.state === "fly") {
+      u.v.y -= GRAV * carSize * dt;
+      w.position.addScaledVector(u.v, dt);
+      if (w.position.y < r) {
+        w.position.y = r;
+        if (u.v.y < -0.25 * carSize) u.v.y *= -0.4; else u.v.y = 0;
+        u.v.x *= 0.85;
+        u.v.z *= 0.8;
+        u.landed = u.v.y === 0;
+        if (u.v.y === 0) u.state = "roll";
+        shake = Math.max(shake, 0.004);
+      }
+      u.spin += (-u.v.x / r) * dt; // 飛んでいる間も進行方向へ回転
+    } else if (u.state === "roll") {
+      const v = u.v;
+      v.z *= Math.exp(-3 * dt);
+      const k = Math.exp(-2.4 * dt);
+      v.x *= k;
+      w.position.addScaledVector(v, dt);
+      w.position.y = r;
+      u.spin += (-v.x / r) * dt;
+      u.yaw += u.yawRate * dt * Math.min(1, Math.abs(v.x) * 3);
+      if (Math.hypot(v.x, v.z) < 0.05 * carSize) { u.state = "topple"; u.topple = 0; u.sideDir = Math.random() < 0.5 ? 1 : -1; }
+    } else if (u.state === "topple") { // 勢いがなくなったら倒れる
+      u.topple = Math.min(1, u.topple + dt * 2.2);
+      const e = u.topple * u.topple * (3 - 2 * u.topple);
+      w.position.y = r + (u.half - r) * e;
+      if (u.topple >= 1) u.state = "done";
+    }
+    // 向き: 元の向き → 転がり(軸まわりの回転) → ヨー → 倒れ
+    _q.copy(u.q0);
+    _qa.setFromAxisAngle(_ay, u.yaw); _q.premultiply(_qa);
+    _qa.setFromAxisAngle(_ax, u.spin); _q.multiply(_qa);
+    if (u.state === "topple" || u.state === "done") { _qa.setFromAxisAngle(_axx, (u.sideDir || 1) * (Math.PI / 2) * (u.state === "done" ? 1 : (u.topple * u.topple * (3 - 2 * u.topple)))); _q.premultiply(_qa); }
+    w.quaternion.copy(_q);
+  }
+  // 車体の傾き(外れたタイヤの側が沈む)
+  if (carRoot && (Math.abs(tiltX - tiltTargetX) > 1e-4 || Math.abs(tiltZ - tiltTargetZ) > 1e-4)) {
+    const f = 1 - Math.exp(-6 * dt);
+    tiltX += (tiltTargetX - tiltX) * f; tiltZ += (tiltTargetZ - tiltZ) * f;
+    carRoot.rotation.set(tiltX, 0, tiltZ);
+    carRoot.position.y = carBaseY;
+    carRoot.updateMatrixWorld(true);
+    let low = 0; // 残っているタイヤが床にめり込まないよう持ち上げる
+    const c = new THREE.Vector3();
+    for (const w of wheels) if (w.userData.wheel.state === "on") { w.getWorldPosition(c); low = Math.min(low, c.y - w.userData.wheel.radius); }
+    carRoot.position.y = carBaseY - low;
+  }
+}
+
+function resetWheels() {
+  for (const w of wheels) {
+    const u = w.userData.wheel;
+    carMeshes[0].add(w);
+    w.position.copy(u.center); w.quaternion.identity(); w.scale.set(1, 1, 1);
+    u.hp = WHEEL_HP; u.state = "on"; u.wob = 0;
+  }
+  tiltX = tiltZ = tiltTargetX = tiltTargetZ = 0;
+  if (carRoot) { carRoot.rotation.set(0, 0, 0); carRoot.position.y = carBaseY; }
+}
+
 // 変形できるように、位置を Float32 にそろえ(量子化されていることがあるため)、元の形・頂点カラーを用意する
 function prepareMesh(mesh) {
   let g = mesh.geometry;
@@ -210,6 +382,7 @@ function prepareMesh(mesh) {
     depth: new Float32Array(pos.count), // 頂点ごとの凹みの深さ
     group, groupCount: key.size,
   };
+  splitWheels(mesh);
   g.computeBoundingSphere();
   carMeshes.push(mesh);
 }
@@ -282,7 +455,7 @@ function dentAt(hit, rayDir) {
   recomputeNormals(mesh);
   g.computeBoundingSphere();
   dentCount++;
-  countEl.textContent = `凹み ${dentCount}`;
+  updateCount();
   shake = 0.012 * strength;
   if (navigator.vibrate) try { navigator.vibrate(18); } catch (e) {}
 }
@@ -298,6 +471,7 @@ document.getElementById("reset").addEventListener("click", () => {
     g.computeBoundingSphere();
   }
   dentCount = 0;
+  resetWheels();
   countEl.textContent = "凹み 0";
 });
 
@@ -321,8 +495,8 @@ const endPointer = (e) => {
   const rect = canvas.getBoundingClientRect();
   const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
-  const hits = raycaster.intersectObjects(carMeshes, false);
-  if (hits.length > 0) dentAt(hits[0], raycaster.ray.direction);
+  const hits = raycaster.intersectObjects([...carMeshes, ...wheels.filter((w) => w.userData.wheel.state === "on")], false);
+  if (hits.length > 0) { if (hits[0].object.userData.wheel) hitWheel(hits[0].object); else dentAt(hits[0], raycaster.ray.direction); }
 };
 canvas.addEventListener("pointerup", endPointer);
 canvas.addEventListener("pointercancel", endPointer);
@@ -330,7 +504,10 @@ canvas.addEventListener("pointercancel", endPointer);
 // ---------- 描画 ----------
 let shake = 0;
 const camOffset = new THREE.Vector3();
+let lastT = performance.now();
 function frame() {
+  const now = performance.now(), dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  stepWheels(dt);
   controls.update();
   camOffset.set((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
   camera.position.add(camOffset);
@@ -343,4 +520,4 @@ function frame() {
 requestAnimationFrame(frame);
 
 // テスト用フック
-window.__dent = { scene, camera, controls, carMeshes, dentAt, raycaster, get count() { return dentCount; } };
+window.__dent = { wheels, hitWheel, scene, camera, controls, carMeshes, dentAt, raycaster, get count() { return dentCount; } };
