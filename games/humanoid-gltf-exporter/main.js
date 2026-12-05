@@ -1169,7 +1169,15 @@ function ikHingeAngle(B, axisLocal) {
   return 2 * Math.atan2(q.x * axisLocal.x + q.y * axisLocal.y + q.z * axisLocal.z, q.w);
 }
 const ikState = {}; // limb -> { mode:"FK"|"IK", target:Vector3, rot:Quaternion, pole:Vector3 }
-for (const n of IK_NAMES) ikState[n] = { mode: "FK", target: new THREE.Vector3(), rot: new THREE.Quaternion(), pole: new THREE.Vector3(...IK_LIMBS[n].pole0) };
+// 位置(target・pole)と回転(rot・wrist)は別々に持つ。
+// rot: 手首/足首のボーンのワールド向き(root基準)。wrist: 手のボーンのローカル回転(=前腕に対する手首の角度)
+for (const n of IK_NAMES) ikState[n] = { mode: "FK", target: new THREE.Vector3(), rot: new THREE.Quaternion(), wrist: new THREE.Quaternion(), pole: new THREE.Vector3(...IK_LIMBS[n].pole0) };
+// 手首の回転の決め方。腕は既定で「前腕に追従」: 手首の角度(wrist)を保つので、ターゲットを上げると手先も一緒に持ち上がる。
+// OFFにすると従来どおり手のワールドの向き(rot)を固定する。脚は常に足首のワールドの向きを固定(足裏を保つ)
+const IK_WRIST_STORE_KEY = "humanoid-gltf-exporter.ikWristFollow";
+let ikWristFollow = true;
+try { const v = localStorage.getItem(IK_WRIST_STORE_KEY); if (v !== null) ikWristFollow = v === "1"; } catch (e) {}
+function ikFollowsWrist(limb) { return ikWristFollow && limb.endsWith("Arm"); }
 let ikSelected = null; // { limb, kind:"target"|"pole" }
 let ikDrag = null;
 
@@ -1222,6 +1230,7 @@ function ikSyncFromPose(limb) {
   st.target.copy(root.worldToLocal(pc.clone()));
   const rq = rootWorldQuat(new THREE.Quaternion());
   st.rot.copy(rq.clone().invert().multiply(C.getWorldQuaternion(new THREE.Quaternion())));
+  st.wrist.copy(C.quaternion);
   // ポール: 肘/膝が、肩→手首(股関節→足首)の線からどちらへ出ているか。ほぼまっすぐなら既定の向き(肘は後ろ・膝は前)
   const d = pc.clone().sub(pa).normalize();
   const u = pb.clone().sub(pa);
@@ -1237,20 +1246,31 @@ function ikSyncAllFromPose() { for (const n of IK_NAMES) if (isIK(n)) ikSyncFrom
 
 // 2ボーンIK: 1本目(上腕/太もも)を回して肘/膝を目標の位置へ、2本目(前腕/すね)はヒンジ軸まわりだけに回す。
 // 手首・足首のボーンが曲げる平面から少しずれているモデルでも誤差が残らないよう、数回くり返して収束させる
-function ikSolve(limb) {
-  for (let it = 0; it < 30; it++) if (ikSolveOnce(limb) < 1e-5) break;
+// eff(省略可): { off: 手のボーンのローカル座標の点, target: ワールド座標 } を渡すと、手首ではなく
+// その点(手の少し先=表示用の■)を target へ合わせる(手首の角度を保つ腕で、■をドラッグするとき)
+function ikSolve(limb, forceWorldRot, eff) {
+  const follow = ikFollowsWrist(limb) && !forceWorldRot;
+  for (let it = 0; it < 30; it++) if (ikSolveOnce(limb, follow, follow ? eff : null) < 1e-5) break;
+  const ch = ikChain(limb), st = ikState[limb];
+  if (!ch) return;
+  // 回転の結果をもう一方の表現にも反映(手首の角度 ⇔ 手のワールドの向き)
+  if (follow) st.rot.copy(rootWorldQuat(new THREE.Quaternion()).invert().multiply(ch[2].getWorldQuaternion(new THREE.Quaternion())));
+  else st.wrist.copy(ch[2].quaternion);
 }
-function ikSolveOnce(limb) {
+function ikSolveOnce(limb, follow, eff) {
   const ch = ikChain(limb);
   if (!ch) return 0;
   const [A, B, C] = ch, st = ikState[limb];
+  if (follow) C.quaternion.copy(st.wrist); // 手首の角度を先に決める(手は前腕に対して固定)
   A.parent.updateWorldMatrix(true, false);
   A.updateWorldMatrix(false, true);
-  const pa = A.getWorldPosition(new THREE.Vector3()), pb = B.getWorldPosition(new THREE.Vector3()), pc = C.getWorldPosition(new THREE.Vector3());
+  // 合わせる点(エンドエフェクター): 通常は手首/足首、effがあれば手の少し先の点
+  const endW = () => (eff ? C.localToWorld(eff.off.clone()) : C.getWorldPosition(new THREE.Vector3()));
+  const pa = A.getWorldPosition(new THREE.Vector3()), pb = B.getWorldPosition(new THREE.Vector3()), pc = endW();
   const l1 = pb.distanceTo(pa), l2 = pc.distanceTo(pb);
   if (l1 < 1e-6 || l2 < 1e-6) return 0;
   const rq = rootWorldQuat(new THREE.Quaternion());
-  const T = root.localToWorld(st.target.clone());
+  const T = eff ? eff.target.clone() : root.localToWorld(st.target.clone());
   const toT = T.clone().sub(pa);
   let dist = toT.length();
   const dir = dist > 1e-8 ? toT.divideScalar(dist) : pc.clone().sub(pa).normalize();
@@ -1289,7 +1309,7 @@ function ikSolveOnce(limb) {
   A.updateWorldMatrix(false, true);
 
   // 2本目: ヒンジ軸まわりだけに回して手首/足首を目標へ
-  const pb2 = B.getWorldPosition(new THREE.Vector3()), pc2 = C.getWorldPosition(new THREE.Vector3());
+  const pb2 = B.getWorldPosition(new THREE.Vector3()), pc2 = endW();
   const bq = B.getWorldQuaternion(new THREE.Quaternion());
   const axisLocal = hinge ? hinge.axis.clone() : n2.clone().applyQuaternion(bq.clone().invert()).normalize();
   const axisW = axisLocal.clone().applyQuaternion(bq).normalize();
@@ -1320,7 +1340,7 @@ function ikSolveOnce(limb) {
   }
   // 手首/足首: ターゲットの向き(root基準)を保つ
   // 仕上げ: 1本目を最小の回転で回して、手首/足首を目標の方向へ合わせる
-  const pc3 = C.getWorldPosition(new THREE.Vector3());
+  const pc3 = endW();
   const va = pc3.clone().sub(pa), vt = Tc.clone().sub(pa);
   if (va.lengthSq() > 1e-12 && vt.lengthSq() > 1e-12) {
     const Rf = new THREE.Quaternion().setFromUnitVectors(va.normalize(), vt.normalize());
@@ -1328,10 +1348,10 @@ function ikSolveOnce(limb) {
     A.quaternion.copy(A.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(aW));
     A.updateWorldMatrix(false, true);
   }
-  const want = rq.clone().multiply(st.rot);
-  C.quaternion.copy(B.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(want));
+  if (follow) C.quaternion.copy(st.wrist); // 手首の角度を保つ(前腕と一緒に手先も動く)
+  else C.quaternion.copy(B.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(rq.clone().multiply(st.rot)));
   C.updateWorldMatrix(false, true);
-  return C.getWorldPosition(new THREE.Vector3()).distanceTo(Tc);
+  return endW().distanceTo(Tc);
 }
 
 // 毎フレーム: IKの手足を解く(ずれていなければ何もしない。Hipsや胸を回しても手足の先が止まる)
@@ -1345,14 +1365,16 @@ function ikUpdate() {
     if (activeRingDrag && selectedBone === C) {
       scene.updateMatrixWorld(true);
       ikState[n].rot.copy(rootWorldQuat(_ikQ).invert().multiply(C.getWorldQuaternion(_ikQ2)));
+      ikState[n].wrist.copy(C.quaternion);
       continue;
     }
     scene.updateMatrixWorld(true);
     const pc = C.getWorldPosition(new THREE.Vector3());
     const T = root.localToWorld(ikState[n].target.clone());
-    const want = rootWorldQuat(_ikQ).multiply(ikState[n].rot);
-    const cq = C.getWorldQuaternion(_ikQ2);
-    if (pc.distanceTo(T) > 1e-5 || 1 - Math.abs(cq.dot(want)) > 1e-7) ikSolve(n);
+    const rotOff = ikFollowsWrist(n)
+      ? 1 - Math.abs(C.quaternion.dot(ikState[n].wrist))
+      : 1 - Math.abs(C.getWorldQuaternion(_ikQ2).dot(rootWorldQuat(_ikQ).multiply(ikState[n].rot)));
+    if (pc.distanceTo(T) > 1e-5 || rotOff > 1e-7) ikSolve(n);
   }
   return any;
 }
@@ -1509,7 +1531,7 @@ function ikPointerDown(evt) {
   const displayOffset = hit.kind === "target" ? startWorld.clone().sub(root.localToWorld(st.target.clone())) : new THREE.Vector3();
   ikDrag = {
     ...hit, key: viewAt(evt.clientX, evt.clientY), startX: evt.clientX, startY: evt.clientY, startWorld, displayOffset, moved: false,
-    before: { target: st.target.toArray(), rot: st.rot.toArray(), pole: st.pole.toArray(), chain: ikChainPose(hit.limb) },
+    before: { target: st.target.toArray(), rot: st.rot.toArray(), wrist: st.wrist.toArray(), pole: st.pole.toArray(), chain: ikChainPose(hit.limb) },
   };
   ikSelected = { limb: hit.limb, kind: hit.kind };
   if (selectedBone) setSelectedBone(null);
@@ -1527,6 +1549,14 @@ function ikPointerMove(evt) {
   const [A, B, C] = ikChain(ikDrag.limb);
   const pa = A.getWorldPosition(new THREE.Vector3());
   if (ikDrag.kind === "target") {
+    if (ikFollowsWrist(ikDrag.limb)) {
+      // 手首の角度を保つ腕: 手の少し先の点(表示用の■)そのものを指の位置へ合わせるIKを解き、
+      // その結果の手首の位置をIK計算用ターゲットとして保存する(届かないときは届く範囲で■に近い位置)
+      ikSolve(ikDrag.limb, false, { off: ikHandDisplayOffsetLocal(ikDrag.limb, new THREE.Vector3()), target: p });
+      C.updateWorldMatrix(true, false);
+      st.target.copy(root.worldToLocal(C.getWorldPosition(new THREE.Vector3())));
+      return;
+    }
     p.sub(ikDrag.displayOffset); // 表示用の■の位置 → IK計算用ターゲット(手首)の位置
     // 届かない位置へは動かさない(届く範囲のいちばん近い位置に制限)
     const l = pa.distanceTo(B.getWorldPosition(new THREE.Vector3())) + B.getWorldPosition(new THREE.Vector3()).distanceTo(C.getWorldPosition(new THREE.Vector3()));
@@ -1550,7 +1580,7 @@ function ikPointerUp() {
 }
 function ikSnapshot() {
   const out = {};
-  for (const n of IK_NAMES) if (isIK(n)) out[n] = { target: ikState[n].target.toArray(), rot: ikState[n].rot.toArray(), pole: ikState[n].pole.toArray() };
+  for (const n of IK_NAMES) if (isIK(n)) out[n] = { target: ikState[n].target.toArray(), rot: ikState[n].rot.toArray(), wrist: ikState[n].wrist.toArray(), pole: ikState[n].pole.toArray() };
   return Object.keys(out).length ? out : null;
 }
 // タイムラインの時刻を適用した後: IKの手足は、IKターゲットのキーフレームがあればそれを補間、無ければ今のポーズに合わせる
@@ -1566,7 +1596,10 @@ function ikApplyAtTime(time) {
     st.pole.fromArray(k0.pole).lerp(new THREE.Vector3().fromArray(k1.pole), b.alpha);
     if (st.pole.lengthSq() < 1e-10) st.pole.fromArray(k1.pole);
     st.pole.normalize();
-    ikSolve(n);
+    if (k0.wrist && k1.wrist) {
+      st.wrist.fromArray(k0.wrist).slerp(new THREE.Quaternion().fromArray(k1.wrist), b.alpha);
+      ikSolve(n);
+    } else ikSolve(n, true); // 手首の角度を持たない古いキーフレームは、手のワールドの向き(rot)で解く
   }
 }
 function setIkMode(limb, mode) {
@@ -1617,7 +1650,14 @@ function refreshIkUI() {
 const ikHandAutoEl = document.getElementById("ikHandAuto");
 const ikHandOffsetEl = document.getElementById("ikHandOffset");
 const ikHandUnitEl = document.getElementById("ikHandUnit");
+const ikWristFollowEl = document.getElementById("ikWristFollow");
+if (ikWristFollowEl) ikWristFollowEl.addEventListener("change", () => {
+  ikWristFollow = ikWristFollowEl.checked;
+  try { localStorage.setItem(IK_WRIST_STORE_KEY, ikWristFollow ? "1" : "0"); } catch (e) {}
+  for (const n of IK_NAMES) if (isIK(n)) ikSyncFromPose(n); // 切り替えでポーズは変えない
+});
 function syncIkHandUI() {
+  if (ikWristFollowEl) ikWristFollowEl.checked = ikWristFollow;
   if (!ikHandAutoEl) return;
   ikHandAutoEl.checked = ikHandSettings.auto;
   ikHandOffsetEl.value = String(ikHandSettings.auto ? ikHandSettings.ratio : ikHandSettings.meters);
@@ -2973,6 +3013,7 @@ function performUndo() {
     case "ikDrag": {
       const st = ikState[entry.limb], ch = ikChain(entry.limb);
       st.target.fromArray(entry.before.target); st.rot.fromArray(entry.before.rot); st.pole.fromArray(entry.before.pole);
+      if (entry.before.wrist) st.wrist.fromArray(entry.before.wrist);
       if (ch) ch.forEach((b, i) => b.quaternion.fromArray(entry.before.chain[i]));
       break;
     }
@@ -3806,6 +3847,7 @@ requestAnimationFrame(render);
 // skeleton/allBonesはGLBインポート/ボクサーへの差し替えのたびに作り
 // 直される(let)ため、スナップショットではなくgetterで常に最新の値を返す
 window.__ik = {
+  get wristFollow() { return ikWristFollow; },
   handSettings: ikHandSettings, handGeom: ikHandGeom, displayTarget: (l) => ikDisplayTargetWorld(l, new THREE.Vector3()), resolve: ikResolveBone,
   state: ikState, setMode: setIkMode, solve: ikSolve, sync: ikSyncFromPose, chain: ikChain, handles: ikHandles,
   get selected() { return ikSelected; },
