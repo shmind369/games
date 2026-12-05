@@ -17,7 +17,9 @@
    LAYOUT portrait: header / name window / preview with overlaid windows / tab windows / option window / action windows; wide screens put the panel beside the preview */
 :root{color-scheme:dark;--ink:#fff;--sub:#b9b9c8;--sel:#ffe45c;--hot:#ff9b4a;--win:#000;--bg:#0b0b16}
 *{box-sizing:border-box;min-width:0}
-html,body{height:100%;margin:0}
+html,body{height:100%;margin:0;touch-action:manipulation;-webkit-text-size-adjust:100%}
+button,a,label,nav,header,#panel,#act,#cmd,#namebar{touch-action:manipulation;-webkit-user-select:none;user-select:none}
+input,textarea{-webkit-user-select:text;user-select:text}
 body{background:var(--bg);color:var(--ink);font:15px/1.5 "DotGothic16","Hiragino Kaku Gothic ProN","Yu Gothic",system-ui,sans-serif;letter-spacing:.04em;overflow:hidden;-webkit-tap-highlight-color:transparent}
 button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
 /* the window: black, a white border, a black gap and a thin white inner line */
@@ -35,7 +37,7 @@ header h1{margin:0;font-size:14px;font-weight:400;letter-spacing:.08em;white-spa
 #nameMode{font-size:12px;color:var(--sub);white-space:nowrap}
 #nameMode::before{content:"[";} #nameMode::after{content:"]";}
 #nameMode[data-m=manual]{color:var(--hot)}
-#btnShuffle{height:34px;min-width:46px;font-size:17px}
+#btnShuffle{height:34px;min-width:46px;font-size:12px;letter-spacing:0;padding:0 8px}
 #view{grid-area:view;min-height:160px;position:relative;background:#1a1a2e;overflow:hidden;touch-action:none;border:3px solid #fff;border-radius:8px;box-shadow:0 0 0 2px #000;isolation:isolate}
 #view canvas{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:1}
 #view canvas#bg{z-index:0;image-rendering:pixelated;image-rendering:crisp-edges;object-fit:cover}
@@ -123,7 +125,7 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
   <div id="namebar">
     <input id="nameIn" maxlength="40" aria-label="モンスター名" autocomplete="off">
     <span id="nameMode" data-m="auto">自動</span>
-    <button class="btn" id="btnShuffle" aria-label="名前をシャッフル" title="名前をシャッフル">🔀</button>
+    <button class="btn" id="btnShuffle" aria-label="名前をシャッフル" title="名前をシャッフル">シャッフル</button>
     <div id="rigTag"></div>
   </div>
   <div id="view">
@@ -137,14 +139,14 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
       <button data-m="move" aria-pressed="false">いどう</button>
       <button data-m="attack" class="atk">こうげき</button>
     </div>
-    <button class="btn" id="resetView">⟲ ぜんたい</button>
+    <button class="btn" id="resetView">ぜんたい</button>
   </div>
   <nav id="tabs" role="tablist"></nav>
   <div id="panel" role="tabpanel"></div>
   <div id="act">
-    <button id="btnRandom">🎲 ランダム生成</button>
-    <button id="btnSave">📖 図鑑登録</button>
-    <button id="btnGlb">⬆ GLB出力</button>
+    <button id="btnRandom">ランダム生成</button>
+    <button id="btnSave">図鑑登録</button>
+    <button id="btnGlb">GLB出力</button>
   </div>
 </div>
 
