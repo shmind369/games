@@ -280,27 +280,21 @@ function setupGlass(mesh, dw) {
     for (const t of add) alive[t] = 1;
   }
   isGlass.set(alive);
-  const d = mesh.userData.dent, par = new Int32Array(n).map((_, i) => i);
-  const find = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
-  const fn = new Float32Array(n * 3), va = new THREE.Vector3(), vb = new THREE.Vector3(), vc = new THREE.Vector3();
-  const edges = new Map();
+  // 窓の位置(フロント/リア/左右の前席・後席ドア)。同じ位置の三角形だけをつなぐので、別の窓が一緒に割れない
+  const slot = new Int8Array(n);
   for (let t = 0; t < n; t++) {
     if (!isGlass[t]) continue;
-    va.fromBufferAttribute(P, idx[t * 3]); vb.fromBufferAttribute(P, idx[t * 3 + 1]); vc.fromBufferAttribute(P, idx[t * 3 + 2]);
-    vb.sub(va); vc.sub(va); vb.cross(vc).normalize(); fn[t * 3] = vb.x; fn[t * 3 + 1] = vb.y; fn[t * 3 + 2] = vb.z;
-    for (let k = 0; k < 3; k++) {
-      const a = d.group[idx[t * 3 + k]], b = d.group[idx[t * 3 + (k + 1) % 3]];
-      const key = a < b ? a * 4194304 + b : b * 4194304 + a, o = edges.get(key);
-      if (o === undefined) edges.set(key, t);
-      else if (fn[o * 3] * fn[t * 3] + fn[o * 3 + 1] * fn[t * 3 + 1] + fn[o * 3 + 2] * fn[t * 3 + 2] > 0.85) par[find(t)] = find(o);
-    }
+    let cx = 0, cz = 0;
+    for (let k = 0; k < 3; k++) { cx += P.getX(idx[t * 3 + k]); cz += P.getZ(idx[t * 3 + k]); }
+    cx /= 3; cz /= 3;
+    tn1.set(P.getX(idx[t * 3 + 1]) - P.getX(idx[t * 3]), P.getY(idx[t * 3 + 1]) - P.getY(idx[t * 3]), P.getZ(idx[t * 3 + 1]) - P.getZ(idx[t * 3]));
+    tn2.set(P.getX(idx[t * 3 + 2]) - P.getX(idx[t * 3]), P.getY(idx[t * 3 + 2]) - P.getY(idx[t * 3]), P.getZ(idx[t * 3 + 2]) - P.getZ(idx[t * 3]));
+    const fz = Math.abs(tn1.cross(tn2).normalize().z); // 横を向いた面=ドアの窓、前後を向いた面=フロント/リアガラス
+    slot[t] = fz > 0.6 ? (cz > 0 ? 1 : 3) + (cx > -carSize * 0.09 ? 0 : 1) : (cx > -carSize * 0.06 ? 5 : 6);
   }
-  const ids = new Map(), count = [];
-  for (let t = 0; t < n; t++) if (isGlass[t]) {
-    const r = find(t);
-    if (!ids.has(r)) { ids.set(r, ids.size); count.push(0); }
-    tri[t] = ids.get(r); count[tri[t]]++;
-  }
+  // 窓ごとに1つのグループにする(モデルの窓は車内の面とつながり方がバラバラで、つながりでは分けられないため位置で分ける)
+  const count = new Int32Array(8);
+  for (let t = 0; t < n; t++) if (isGlass[t]) { tri[t] = slot[t]; count[slot[t]]++; }
   // 小さすぎる塊は窓として扱わない
   for (let t = 0; t < n; t++) if (tri[t] >= 0 && count[tri[t]] < 120) tri[t] = -1;
   glass.tri = tri; glass.tri0 = tri.slice(); glass.idx0 = idx.slice();
