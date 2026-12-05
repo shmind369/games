@@ -12,7 +12,7 @@ const ATTACKS = {
 };
 const BLEND_IN = 0.12, BLEND_OUT = 0.25;
 
-export async function createFighter({ scene, strike, getTargets, scale = 0.4, onHit }) {
+export async function createFighter({ scene, strike, cast, scale = 0.4, onHit }) {
   const loadJson = (n) => fetch(`./assets/animations/${n}.json`).then((r) => r.json());
   const gltf = await new GLTFLoader().loadAsync("./assets/anime_girl.glb");
   const stance = (await loadJson("fightStance")).keyframes[0];
@@ -78,7 +78,6 @@ export async function createFighter({ scene, strike, getTargets, scale = 0.4, on
     return best;
   }
 
-  const raycaster = new THREE.Raycaster();
   let cur = null, prevTip = null, cooldown = 0, hitStop = 0;
   applyPose(stanceKeys, 0);
 
@@ -104,8 +103,7 @@ export async function createFighter({ scene, strike, getTargets, scale = 0.4, on
       const len = dir.length();
       if (len > 1e-4) {
         dir.divideScalar(len);
-        raycaster.set(prevTip, dir); raycaster.far = len + 0.02;
-        const hits = raycaster.intersectObjects(getTargets(), false);
+        const hits = cast(prevTip, dir, len + 0.02);
         if (hits.length) {
           strike(hits[0], dir.clone(), a.power);
           cooldown = 0.3; hitStop = 0.06 + 0.02 * a.power;

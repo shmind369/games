@@ -10,8 +10,11 @@ import { MeshoptDecoder } from "./vendor/libs/meshopt_decoder.module.js";
 import { createFighter } from "./fighter.js";
 
 const canvas = document.getElementById("game");
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+// 高解像度の画面(スマホ)ではアンチエイリアスを切り、解像度は負荷に応じて自動で上下させる(frame()内)
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: window.devicePixelRatio < 2, powerPreference: "high-performance" });
+const MAX_PIXEL_RATIO = Math.min(window.devicePixelRatio, 1.75);
+let pixelRatio = MAX_PIXEL_RATIO;
+renderer.setPixelRatio(pixelRatio);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b1020);
@@ -159,7 +162,8 @@ function makeDentWeights(mesh, g, group, groupCount) {
   if (W === 2048 && H === 2048) paintPlates(ctx); // ナンバープレートを描き替え
   const tex = new THREE.CanvasTexture(cv);
   tex.flipY = mat.map.flipY; tex.colorSpace = mat.map.colorSpace; tex.wrapS = mat.map.wrapS; tex.wrapT = mat.map.wrapT;
-  tex.anisotropy = mat.map.anisotropy; tex.needsUpdate = true;
+  tex.anisotropy = mat.map.anisotropy; tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter; // ヒビを描くたびのミップマップ生成(重い)を避ける
+  tex.needsUpdate = true;
   mat.map = tex; mat.needsUpdate = true;
   const px = ctx.getImageData(0, 0, W, H).data;
   const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -304,30 +308,41 @@ function setupGlass(mesh, dw) {
   if (dw.cv) { // ヒビを描くテクスチャ(元の絵を控えておく)
     glass.cv = dw.cv; glass.ctx = dw.ctx; glass.tex = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material).map;
     glass.base = document.createElement("canvas"); glass.base.width = dw.cv.width; glass.base.height = dw.cv.height;
-    glass.base.getContext("2d").drawImage(dw.cv, 0, 0);
+    glass.base.getContext("2d", { willReadFrequently: true }).drawImage(dw.cv, 0, 0);
   }
+  buildGlassMask(mesh);
   if (location.search.includes("glass")) { const c = g.attributes.color; for (let t = 0; t < n; t++) if (tri[t] >= 0) for (let k = 0; k < 3; k++) c.setXYZ(idx[t * 3 + k], 1, 0.2, 0.2); }
 }
-const glass = { tri: null, tri0: null, idx0: null, hp: new Map(), paths: new Map(), mesh: null, cv: null, ctx: null, base: null, tex: null, broken: 0 };
+const glass = { mask: null, scratch: null, sctx: null, tri: null, tri0: null, idx0: null, hp: new Map(), paths: new Map(), mesh: null, cv: null, ctx: null, base: null, tex: null, broken: 0 };
 const FRAME_DARK = 34; // 元の絵がこれより暗い所(ドアフレームの黒ゴム)にはヒビを入れない
 const GLASS_HP = 4; // この回数叩くと割れる
 const shards = [];
 
-// 窓ごとに、そのUV上の三角形を集めたクリップ用パス
-function glassPath(gi) {
-  if (glass.paths.has(gi)) return glass.paths.get(gi);
-  const g = glass.mesh.geometry, idx = g.index.array, uv = g.attributes.uv, W = glass.cv.width, H = glass.cv.height, flip = glass.tex.flipY;
-  const path = new Path2D();
+// ヒビを描ける場所のマスク(テクスチャと同じ大きさ): ガラスの三角形のUVの内側で、元の絵が暗くない(=ドアフレームの黒ゴムではない)所
+// 最初に1回だけ作り、ヒビを描くときはこのマスクで切り抜くだけにする(毎回クリップ・読み出しをすると重い)
+function buildGlassMask(mesh) {
+  if (!glass.cv) return;
+  const g = mesh.geometry, idx = g.index.array, uv = g.attributes.uv, W = glass.cv.width, H = glass.cv.height, flip = glass.tex.flipY;
+  const mc = document.createElement("canvas"); mc.width = W; mc.height = H;
+  const mx = mc.getContext("2d", { willReadFrequently: true });
+  mx.fillStyle = "#fff"; mx.strokeStyle = "#fff"; mx.lineWidth = 1.5;
+  let path = new Path2D(), count = 0;
+  const flush = () => { mx.fill(path); mx.stroke(path); path = new Path2D(); count = 0; };
   for (let t = 0; t < glass.tri.length; t++) {
-    if (glass.tri[t] !== gi) continue;
+    if (glass.tri[t] < 0) continue;
     for (let k = 0; k < 3; k++) {
       const v = idx[t * 3 + k], x = uv.getX(v) * W, y = (flip ? 1 - uv.getY(v) : uv.getY(v)) * H;
       if (k === 0) path.moveTo(x, y); else path.lineTo(x, y);
     }
     path.closePath();
+    if (++count >= 3000) flush();
   }
-  glass.paths.set(gi, path);
-  return path;
+  flush();
+  const m = mx.getImageData(0, 0, W, H), org = glass.base.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+  for (let i = 0; i < org.length; i += 4) if (Math.max(org[i], org[i + 1], org[i + 2]) < FRAME_DARK) m.data[i + 3] = 0;
+  mx.putImageData(m, 0, 0);
+  glass.mask = mc;
+  glass.scratch = document.createElement("canvas");
 }
 
 // 叩いた点を中心にヒビ(放射状の線と同心の割れ目)をテクスチャに描く
@@ -350,9 +365,6 @@ function drawCracks(hit, gi, stage) {
   const toPx = (a, b) => [cx + L[0] * a + L[1] * b, cy + L[2] * a + L[3] * b];
   const R0 = carSize * 0.085 * (0.7 + 0.3 * stage);
   const ctx = glass.ctx, rnd = Math.random;
-  ctx.save();
-  ctx.clip(glassPath(gi));
-  ctx.lineCap = "round"; ctx.lineJoin = "round";
   const strokes = [];
   const rays = 6 + stage * 2;
   for (let i = 0; i < rays; i++) {
@@ -369,28 +381,33 @@ function drawCracks(hit, gi, stage) {
     for (let k = 0; k <= 10; k++) { const a = a0 + (span * k) / 10, r = R0 * rr * (0.9 + rnd() * 0.2); pts.push(toPx(Math.cos(a) * r, Math.sin(a) * r)); }
     strokes.push(pts);
   }
+  // ヒビが届く範囲(ピクセル)
+  let x0 = cx - 60, y0 = cy - 60, x1 = cx + 60, y1 = cy + 60;
+  for (const pts of strokes) for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  x0 = Math.max(0, Math.floor(x0 - 8)); y0 = Math.max(0, Math.floor(y0 - 8)); x1 = Math.min(W, Math.ceil(x1 + 8)); y1 = Math.min(H, Math.ceil(y1 + 8));
+  const bw = x1 - x0, bh = y1 - y0;
+  if (bw <= 0 || bh <= 0) return;
+  // 小さな作業用キャンバスにヒビを描き、ガラスのマスクで切り抜いてからテクスチャに重ねる
+  const sc = glass.scratch;
+  if (sc.width !== bw || sc.height !== bh) { sc.width = bw; sc.height = bh; } else glass.sctx.clearRect(0, 0, bw, bh);
+  const sx = glass.sctx = sc.getContext("2d");
+  sx.save(); sx.translate(-x0, -y0);
+  sx.lineCap = "round"; sx.lineJoin = "round";
   const draw = (w, style) => {
-    ctx.lineWidth = w; ctx.strokeStyle = style;
-    for (const pts of strokes) { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]); ctx.stroke(); }
+    sx.lineWidth = w; sx.strokeStyle = style;
+    for (const pts of strokes) { sx.beginPath(); sx.moveTo(pts[0][0], pts[0][1]); for (let k = 1; k < pts.length; k++) sx.lineTo(pts[k][0], pts[k][1]); sx.stroke(); }
   };
   draw(4, "rgba(8,12,22,0.25)");
   draw(2, "rgba(170,175,182,0.75)"); // 薄いグレーのヒビ
   // 叩いた中心は白く濁らせる
-  const gr = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(L[0], L[2]) * R0 * 0.35 + 2);
+  const gr = sx.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(L[0], L[2]) * R0 * 0.35 + 2);
   gr.addColorStop(0, "rgba(175,180,188,0.35)"); gr.addColorStop(1, "rgba(175,180,188,0)");
-  ctx.fillStyle = gr; ctx.fillRect(cx - 60, cy - 60, 120, 120);
-  ctx.restore();
-  // ドアフレームの黒い部分(元の絵が暗いところ)にはヒビを残さず、元の絵に戻す
-  let x0 = cx - 60, y0 = cy - 60, x1 = cx + 60, y1 = cy + 60;
-  for (const pts of strokes) for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
-  x0 = Math.max(0, Math.floor(x0 - 6)); y0 = Math.max(0, Math.floor(y0 - 6)); x1 = Math.min(W, Math.ceil(x1 + 6)); y1 = Math.min(H, Math.ceil(y1 + 6));
-  if (x1 > x0 && y1 > y0) {
-    const cur = ctx.getImageData(x0, y0, x1 - x0, y1 - y0), org = glass.base.getContext("2d").getImageData(x0, y0, x1 - x0, y1 - y0);
-    for (let i = 0; i < org.data.length; i += 4) {
-      if (Math.max(org.data[i], org.data[i + 1], org.data[i + 2]) < FRAME_DARK) { cur.data[i] = org.data[i]; cur.data[i + 1] = org.data[i + 1]; cur.data[i + 2] = org.data[i + 2]; }
-    }
-    ctx.putImageData(cur, x0, y0);
-  }
+  sx.fillStyle = gr; sx.fillRect(cx - 60, cy - 60, 120, 120);
+  sx.restore();
+  sx.globalCompositeOperation = "destination-in";
+  sx.drawImage(glass.mask, x0, y0, bw, bh, 0, 0, bw, bh);
+  sx.globalCompositeOperation = "source-over";
+  glass.ctx.drawImage(sc, x0, y0);
   glass.tex.needsUpdate = true;
 }
 
@@ -417,6 +434,7 @@ function shatterGlass(gi, hit) {
     cl.get(key).push(t);
   }
   g.setIndex(new THREE.Uint32BufferAttribute(keep, 1));
+  buildAccel(mesh); // インデックスが変わったので作り直す
   glass.tri = Int32Array.from(keepTri);
   glass.broken++;
   mesh.updateMatrixWorld(true);
@@ -608,7 +626,7 @@ function prepareMesh(mesh) {
   if (!g.attributes.normal) g.computeVertexNormals();
   // 大きな平面(ドアやボンネット)は頂点が少なく凹みが出ないので、長い辺を細かく分割しておく
   const sc = new THREE.Vector3().setFromMatrixScale(mesh.matrixWorld);
-  g = mesh.geometry = subdivide(g, carSize * 0.012 / ((sc.x + sc.y + sc.z) / 3));
+  g = mesh.geometry = subdivide(g, carSize * 0.016 / ((sc.x + sc.y + sc.z) / 3));
   const pos = g.attributes.position;
   pos.setUsage(THREE.DynamicDrawUsage);
   const colors = new Float32Array(pos.count * 3).fill(1);
@@ -633,24 +651,167 @@ function prepareMesh(mesh) {
   };
   splitWheels(mesh);
   setupGlass(mesh, dw);
+  buildAccel(mesh);
   g.computeBoundingSphere();
   carMeshes.push(mesh);
 }
 
-// 法線の再計算(継ぎ目で分かれた頂点は同じ法線にして、凹みの陰影に筋が出ないようにする)
-function recomputeNormals(mesh) {
-  const g = mesh.geometry, d = mesh.userData.dent;
-  g.computeVertexNormals();
-  const n = g.attributes.normal, acc = new Float32Array(d.groupCount * 3);
-  for (let i = 0; i < n.count; i++) { const k = d.group[i] * 3; acc[k] += n.getX(i); acc[k + 1] += n.getY(i); acc[k + 2] += n.getZ(i); }
-  const v = new THREE.Vector3();
-  for (let i = 0; i < n.count; i++) {
-    const k = d.group[i] * 3;
-    v.set(acc[k], acc[k + 1], acc[k + 2]);
-    if (d.depth[i] > 0) { v.normalize(); n.setXYZ(i, v.x, v.y, v.z); } // 凹ませた所だけ更新(元の角のシャープさを保つ)
-    else n.setXYZ(i, d.originalNormal[i * 3], d.originalNormal[i * 3 + 1], d.originalNormal[i * 3 + 2]);
+// ---------- 高速化: 当たり判定用の空間グリッドと、法線の部分更新 ----------
+// ・車は約12万ポリゴンあるので、レイキャストを全ポリゴンに対して毎フレーム行うと重い → グリッドで近くのポリゴンだけ調べる
+// ・凹ませるたびに全頂点の法線を計算し直すと重い → 動いた頂点につながる三角形だけ差分で更新する
+// どちらも、インデックスが変わったとき(ガラスが割れた・リセット)に buildAccel() で作り直す
+function buildAccel(mesh) {
+  const g = mesh.geometry, d = mesh.userData.dent, idx = g.index.array, P = g.attributes.position.array;
+  const nT = idx.length / 3, nV = g.attributes.position.count;
+  // 頂点 → 三角形 / 同位置の頂点グループ → 頂点 の対応表(CSR形式)
+  const vtStart = new Int32Array(nV + 1);
+  for (let k = 0; k < idx.length; k++) vtStart[idx[k] + 1]++;
+  for (let i = 0; i < nV; i++) vtStart[i + 1] += vtStart[i];
+  const vtList = new Int32Array(idx.length), fill = vtStart.slice(0, nV);
+  for (let t = 0; t < nT; t++) for (let c = 0; c < 3; c++) vtList[fill[idx[t * 3 + c]]++] = t;
+  const gStart = new Int32Array(d.groupCount + 1);
+  for (let i = 0; i < nV; i++) gStart[d.group[i] + 1]++;
+  for (let i = 0; i < d.groupCount; i++) gStart[i + 1] += gStart[i];
+  const gList = new Int32Array(nV), gf = gStart.slice(0, d.groupCount);
+  for (let i = 0; i < nV; i++) gList[gf[d.group[i]]++] = i;
+  // 三角形ごとの(面積で重み付けした)法線と、グループごとの合計
+  const triN = new Float32Array(nT * 3), acc = new Float32Array(d.groupCount * 3);
+  for (let t = 0; t < nT; t++) {
+    const a = idx[t * 3] * 3, b = idx[t * 3 + 1] * 3, c = idx[t * 3 + 2] * 3;
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    triN[t * 3] = nx; triN[t * 3 + 1] = ny; triN[t * 3 + 2] = nz;
+    for (let k = 0; k < 3; k++) { const gi = d.group[idx[t * 3 + k]] * 3; acc[gi] += nx; acc[gi + 1] += ny; acc[gi + 2] += nz; }
   }
-  n.needsUpdate = true;
+  // 空間グリッド(元の形のポリゴンを、凹みで動く分だけ余裕を持って登録する)
+  const margin = carSize * 0.06, mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9], O = d.original;
+  for (let i = 0; i < nV; i++) for (let c = 0; c < 3; c++) { const v = O[i * 3 + c]; if (v < mn[c]) mn[c] = v; if (v > mx[c]) mx[c] = v; }
+  for (let c = 0; c < 3; c++) { mn[c] -= margin; mx[c] += margin; }
+  const cell = carSize / 14, dim = [0, 1, 2].map((c) => Math.max(1, Math.ceil((mx[c] - mn[c]) / cell)));
+  const cellCount = dim[0] * dim[1] * dim[2], cStart = new Int32Array(cellCount + 1);
+  const range = (t) => { // 三角形が重なるセルの範囲
+    const r = [];
+    for (let c = 0; c < 3; c++) {
+      let lo = 1e9, hi = -1e9;
+      for (let k = 0; k < 3; k++) { const v = O[idx[t * 3 + k] * 3 + c]; if (v < lo) lo = v; if (v > hi) hi = v; }
+      r.push(Math.max(0, Math.floor((lo - margin - mn[c]) / cell)), Math.min(dim[c] - 1, Math.floor((hi + margin - mn[c]) / cell)));
+    }
+    return r;
+  };
+  for (let pass = 0; pass < 2; pass++) {
+    const cursor = pass ? cStart.slice(0, cellCount) : null;
+    let list = pass ? new Int32Array(cStart[cellCount]) : null;
+    for (let t = 0; t < nT; t++) {
+      const r = range(t);
+      for (let z = r[4]; z <= r[5]; z++) for (let y = r[2]; y <= r[3]; y++) for (let x = r[0]; x <= r[1]; x++) {
+        const ci = (z * dim[1] + y) * dim[0] + x;
+        if (pass) list[cursor[ci]++] = t; else cStart[ci + 1]++;
+      }
+    }
+    if (!pass) for (let i = 0; i < cellCount; i++) cStart[i + 1] += cStart[i]; else d.accel.cList = list;
+    if (!pass) d.accel = { cList: null };
+  }
+  Object.assign(d.accel, { vtStart, vtList, gStart, gList, triN, acc, triStamp: new Int32Array(nT), stamp: 0, gStamp: new Int32Array(d.groupCount), mn, dim, cell, cStart });
+}
+
+const _ra = new THREE.Ray(), _rv = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], _rp = new THREE.Vector3(), _inv = new THREE.Matrix4();
+// 車体への高速レイキャスト(ワールド座標の origin から dir 方向、長さ far)。当たったら THREE の raycast 結果と同じ形を返す
+function fastRaycast(mesh, origin, dir, far) {
+  const d = mesh.userData.dent, A = d.accel;
+  if (!A) return null;
+  mesh.updateMatrixWorld();
+  _inv.copy(mesh.matrixWorld).invert();
+  const s = new THREE.Vector3().setFromMatrixScale(mesh.matrixWorld), sc = (s.x + s.y + s.z) / 3;
+  const o = origin.clone().applyMatrix4(_inv), dl = dir.clone().transformDirection(_inv), farL = far / sc;
+  _ra.origin.copy(o); _ra.direction.copy(dl);
+  // グリッドの外枠との交差区間
+  let t0 = 0, t1 = farL;
+  for (let c = 0; c < 3; c++) {
+    const lo = A.mn[c], hi = A.mn[c] + A.dim[c] * A.cell, oc = o.getComponent(c), dc = dl.getComponent(c);
+    if (Math.abs(dc) < 1e-12) { if (oc < lo || oc > hi) return null; continue; }
+    let a = (lo - oc) / dc, b = (hi - oc) / dc;
+    if (a > b) { const tmp = a; a = b; b = tmp; }
+    if (a > t0) t0 = a; if (b < t1) t1 = b;
+    if (t0 > t1) return null;
+  }
+  const idx = mesh.geometry.index.array, P = mesh.geometry.attributes.position, cell = A.cell, dim = A.dim;
+  const pos = [0, 0, 0], step = [0, 0, 0], tMax = [0, 0, 0], tDelta = [0, 0, 0];
+  for (let c = 0; c < 3; c++) {
+    const pc = o.getComponent(c) + dl.getComponent(c) * (t0 + 1e-7), dc = dl.getComponent(c);
+    pos[c] = Math.min(dim[c] - 1, Math.max(0, Math.floor((pc - A.mn[c]) / cell)));
+    step[c] = dc > 0 ? 1 : -1;
+    tDelta[c] = Math.abs(dc) < 1e-12 ? Infinity : Math.abs(cell / dc);
+    const edge = A.mn[c] + (pos[c] + (dc > 0 ? 1 : 0)) * cell;
+    tMax[c] = Math.abs(dc) < 1e-12 ? Infinity : (edge - o.getComponent(c)) / dc;
+  }
+  A.stamp++;
+  let bestT = Infinity, bestTri = -1;
+  while (true) {
+    const ci = (pos[2] * dim[1] + pos[1]) * dim[0] + pos[0];
+    for (let k = A.cStart[ci]; k < A.cStart[ci + 1]; k++) {
+      const t = A.cList[k];
+      if (A.triStamp[t] === A.stamp) continue;
+      A.triStamp[t] = A.stamp;
+      _rv[0].fromBufferAttribute(P, idx[t * 3]); _rv[1].fromBufferAttribute(P, idx[t * 3 + 1]); _rv[2].fromBufferAttribute(P, idx[t * 3 + 2]);
+      const hitP = _ra.intersectTriangle(_rv[0], _rv[1], _rv[2], true, _rp); // 裏面は無視(材質が表面のみなので)
+      if (hitP) { const dist = hitP.distanceTo(o); if (dist < bestT && dist <= farL) { bestT = dist; bestTri = t; } }
+    }
+    const axis = tMax[0] < tMax[1] ? (tMax[0] < tMax[2] ? 0 : 2) : (tMax[1] < tMax[2] ? 1 : 2);
+    if (bestTri >= 0 && bestT <= tMax[axis]) break; // このセルの先に、もっと近い当たりはない
+    if (tMax[axis] > t1) break;
+    pos[axis] += step[axis];
+    if (pos[axis] < 0 || pos[axis] >= dim[axis]) break;
+    tMax[axis] += tDelta[axis];
+  }
+  if (bestTri < 0) return null;
+  const a = idx[bestTri * 3], b = idx[bestTri * 3 + 1], c = idx[bestTri * 3 + 2];
+  const va = new THREE.Vector3().fromBufferAttribute(P, a), vb = new THREE.Vector3().fromBufferAttribute(P, b), vc = new THREE.Vector3().fromBufferAttribute(P, c);
+  const pl = o.clone().addScaledVector(dl, bestT);
+  const UV = mesh.geometry.attributes.uv, uv = new THREE.Vector2();
+  THREE.Triangle.getInterpolation(pl, va, vb, vc, new THREE.Vector2().fromBufferAttribute(UV, a), new THREE.Vector2().fromBufferAttribute(UV, b), new THREE.Vector2().fromBufferAttribute(UV, c), uv);
+  const normal = vb.clone().sub(va).cross(vc.clone().sub(va)).normalize();
+  const point = pl.clone().applyMatrix4(mesh.matrixWorld);
+  return { object: mesh, distance: point.distanceTo(origin), point, faceIndex: bestTri, face: { a, b, c, normal }, uv };
+}
+
+// 動いた頂点につながる三角形の法線だけ差分で更新(継ぎ目で分かれた頂点は同じ法線にして、凹みの陰影に筋が出ないようにする)
+function updateNormals(mesh, moved) {
+  const g = mesh.geometry, d = mesh.userData.dent, A = d.accel, idx = g.index.array, P = g.attributes.position.array, n = g.attributes.normal.array;
+  const stamp = ++A.stamp, tris = [];
+  for (const v of moved) for (let k = A.vtStart[v]; k < A.vtStart[v + 1]; k++) { const t = A.vtList[k]; if (A.triStamp[t] !== stamp) { A.triStamp[t] = stamp; tris.push(t); } }
+  const groups = [];
+  for (const t of tris) {
+    const a = idx[t * 3] * 3, b = idx[t * 3 + 1] * 3, c = idx[t * 3 + 2] * 3;
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const dx = nx - A.triN[t * 3], dy = ny - A.triN[t * 3 + 1], dz = nz - A.triN[t * 3 + 2];
+    A.triN[t * 3] = nx; A.triN[t * 3 + 1] = ny; A.triN[t * 3 + 2] = nz;
+    for (let k = 0; k < 3; k++) {
+      const gi = d.group[idx[t * 3 + k]];
+      A.acc[gi * 3] += dx; A.acc[gi * 3 + 1] += dy; A.acc[gi * 3 + 2] += dz;
+      if (A.gStamp[gi] !== stamp) { A.gStamp[gi] = stamp; groups.push(gi); }
+    }
+  }
+  for (const gi of groups) {
+    let x = A.acc[gi * 3], y = A.acc[gi * 3 + 1], z = A.acc[gi * 3 + 2];
+    const l = Math.hypot(x, y, z) || 1; x /= l; y /= l; z /= l;
+    for (let k = A.gStart[gi]; k < A.gStart[gi + 1]; k++) {
+      const v = A.gList[k];
+      if (d.depth[v] > 0) { n[v * 3] = x; n[v * 3 + 1] = y; n[v * 3 + 2] = z; } // 凹ませた所だけ更新(元の角のシャープさを保つ)
+      else { n[v * 3] = d.originalNormal[v * 3]; n[v * 3 + 1] = d.originalNormal[v * 3 + 1]; n[v * 3 + 2] = d.originalNormal[v * 3 + 2]; }
+    }
+  }
+  g.attributes.normal.needsUpdate = true;
+}
+
+// 当たり判定(車体はグリッドで高速に、タイヤは通常のレイキャスト)。近い順に返す
+const _wr = new THREE.Raycaster();
+function castTargets(origin, dir, far) {
+  const out = [];
+  for (const m of carMeshes) { const h = fastRaycast(m, origin, dir, far); if (h) out.push(h); }
+  const on = wheels.filter((w) => w.userData.wheel.state === "on");
+  if (on.length) { _wr.set(origin, dir); _wr.far = far; out.push(..._wr.intersectObjects(on, false)); }
+  return out.sort((a, b) => a.distance - b.distance);
 }
 
 // ---------- 凹ませる ----------
@@ -681,6 +842,7 @@ function dentAt(hit, rayDir) {
   const maxDepth = carSize * 0.05 * toLocal; // 頂点ごとの深さの上限(突き抜け防止)
   const v = new THREE.Vector3();
   let touched = 0;
+  const moved = [];
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i);
     const dist = v.distanceTo(p);
@@ -698,12 +860,12 @@ function dentAt(hit, rayDir) {
     // 凹んだところほど少し暗く(塗装の陰り)
     const shade = 1 - Math.min(0.35, (d.depth[i] / maxDepth) * 0.35);
     col.setXYZ(i, shade, shade, shade * 1.02);
-    touched++;
+    touched++; moved.push(i);
   }
   if (touched === 0) return;
   pos.needsUpdate = true;
   col.needsUpdate = true;
-  recomputeNormals(mesh);
+  updateNormals(mesh, moved);
   g.computeBoundingSphere();
   dentCount++;
   updateCount();
@@ -724,6 +886,7 @@ document.getElementById("reset").addEventListener("click", () => {
   dentCount = 0;
   resetWheels();
   resetGlass();
+  for (const m of carMeshes) buildAccel(m);
   countEl.textContent = "凹み 0";
 });
 
@@ -732,7 +895,6 @@ function strikeAt(hit, dir, power) {
   hitPower = power;
   try { if (hit.object.userData.wheel) hitWheel(hit.object); else dentAt(hit, dir); } finally { hitPower = 1; }
 }
-const strikeTargets = () => [...carMeshes, ...wheels.filter((w) => w.userData.wheel.state === "on")];
 
 // ---------- タップ判定(ドラッグ・ピンチは視点操作) ----------
 const raycaster = new THREE.Raycaster();
@@ -754,7 +916,7 @@ const endPointer = (e) => {
   const rect = canvas.getBoundingClientRect();
   const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
-  const hits = raycaster.intersectObjects(strikeTargets(), false);
+  const hits = castTargets(raycaster.ray.origin, raycaster.ray.direction, 100);
   if (hits.length > 0) strikeAt(hits[0], raycaster.ray.direction, 1);
 };
 canvas.addEventListener("pointerup", endPointer);
@@ -763,7 +925,7 @@ canvas.addEventListener("pointercancel", endPointer);
 // ---------- 攻撃するキャラ ----------
 let fighter = null;
 async function initFighter() {
-  fighter = await createFighter({ scene, strike: strikeAt, getTargets: strikeTargets, scale: FIGHTER_SCALE });
+  fighter = await createFighter({ scene, strike: strikeAt, cast: castTargets, scale: FIGHTER_SCALE });
   // 立つ位置: 一番届かない攻撃でも車の側面に手足が届くように、車の側面(z=車体の幅の半分)から離れて立つ
   const side = carSize * 0.17;
   const reach = Math.min(...Object.keys(fighter.anims).map((id) => fighter.measure(id).z));
@@ -787,8 +949,20 @@ const FIGHTER_SCALE = 0.22, FIGHTER_X = 0.0; // 車の高さ(約0.26)に対し�
 let shake = 0;
 const camOffset = new THREE.Vector3();
 let lastT = performance.now();
+let emaDt = 1 / 60, adaptT = 0;
+function adaptResolution(rawDt, now) {
+  // フレーム時間が長いときは解像度を下げ、余裕があるときは少しずつ戻す(スマホで滑らかに動かすため)
+  emaDt += (rawDt - emaDt) * 0.1;
+  if (now - adaptT < 700) return;
+  adaptT = now;
+  let pr = pixelRatio;
+  if (emaDt > 1 / 38) pr = Math.max(0.6, pr * 0.85);
+  else if (emaDt < 1 / 52) pr = Math.min(MAX_PIXEL_RATIO, pr * 1.06);
+  if (Math.abs(pr - pixelRatio) > 0.02) { pixelRatio = pr; renderer.setPixelRatio(pr); resize(); }
+}
 function frame() {
-  const now = performance.now(), dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  const now = performance.now(), rawDt = (now - lastT) / 1000, dt = Math.min(0.05, rawDt); lastT = now;
+  if (rawDt < 0.5) adaptResolution(rawDt, now);
   if (fighter) fighter.update(dt);
   stepWheels(dt);
   stepShards(dt);
@@ -804,4 +978,4 @@ function frame() {
 requestAnimationFrame(frame);
 
 // テスト用フック
-window.__dent = { glass, wheels, hitWheel, scene, camera, controls, carMeshes, dentAt, raycaster, get count() { return dentCount; } };
+window.__dent = { castTargets, fastRaycast, glass, wheels, hitWheel, scene, camera, controls, carMeshes, dentAt, raycaster, get count() { return dentCount; } };
