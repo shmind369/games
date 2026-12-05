@@ -424,22 +424,22 @@ function hitGlass(hit, gi) {
 // 窓を細かい破片にして飛び散らせ、車体側からはその窓を取り除く
 function shatterGlass(gi, hit) {
   const mesh = glass.mesh, g = mesh.geometry, idx = g.index.array, P = g.attributes.position, N = g.attributes.normal, UV = g.attributes.uv;
-  const cell = carSize * 0.04, cl = new Map(), keep = [], keepTri = [];
+  const cell = carSize * 0.055, cl = new Map(), removed = [];
   for (let t = 0; t < glass.tri.length; t++) {
-    if (glass.tri[t] !== gi) { keep.push(idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]); keepTri.push(glass.tri[t]); continue; }
+    if (glass.tri[t] !== gi) continue;
     let x = 0, y = 0, z = 0;
     for (let k = 0; k < 3; k++) { x += P.getX(idx[t * 3 + k]); y += P.getY(idx[t * 3 + k]); z += P.getZ(idx[t * 3 + k]); }
     const key = `${Math.floor(x / 3 / cell)},${Math.floor(y / 3 / cell)},${Math.floor(z / 3 / cell)}`;
     if (!cl.has(key)) cl.set(key, []);
     cl.get(key).push(t);
   }
-  g.setIndex(new THREE.Uint32BufferAttribute(keep, 1));
-  buildAccel(mesh); // インデックスが変わったので作り直す
-  glass.tri = Int32Array.from(keepTri);
   glass.broken++;
   mesh.updateMatrixWorld(true);
   const nm = new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
   const baseMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+  const m = baseMat.clone(); m.transparent = true; m.side = THREE.DoubleSide; m.vertexColors = true;
+  m.emissive = new THREE.Color(0x7fa6cf); m.emissiveIntensity = 0.55; // 破片がきらっと見えるように
+  const group = { m, n: 0 }; // この窓の破片は材質を共有する(破片ごとに作ると重い)
   const v = new THREE.Vector3();
   for (const tris of cl.values()) {
     const pos = new Float32Array(tris.length * 9), nor = new Float32Array(tris.length * 9), uvs = new Float32Array(tris.length * 6), col = new Float32Array(tris.length * 9).fill(1);
@@ -459,17 +459,19 @@ function shatterGlass(gi, hit) {
     const sg = new THREE.BufferGeometry();
     sg.setAttribute("position", new THREE.BufferAttribute(pos, 3)); sg.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
     sg.setAttribute("uv", new THREE.BufferAttribute(uvs, 2)); sg.setAttribute("color", new THREE.BufferAttribute(col, 3));
-    const m = baseMat.clone(); m.transparent = true; m.side = THREE.DoubleSide; m.vertexColors = true;
-    m.emissive = new THREE.Color(0x7fa6cf); m.emissiveIntensity = 0.55; // 破片がきらっと見えるように
     const sm = new THREE.Mesh(sg, m); sm.position.copy(c); scene.add(sm);
     const out = hit.face.normal.clone().transformDirection(mesh.matrixWorld);
     const dist = c.distanceTo(hit.point);
+    group.n++;
     shards.push({
-      mesh: sm, age: 0, rest: false,
+      mesh: sm, age: 0, rest: false, group,
       v: out.clone().multiplyScalar((0.25 + Math.random() * 0.4) * Math.max(0.4, 1 - dist * 3)).add(new THREE.Vector3((Math.random() - 0.5) * 0.25, 0.05 + Math.random() * 0.2, (Math.random() - 0.5) * 0.25)),
       w: new THREE.Vector3((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12),
     });
   }
+  // 窓の三角形は面積ゼロにして消す(インデックスの長さは変えないので、レイキャスト用の構造を作り直さなくて済む)
+  for (const tris of cl.values()) for (const t of tris) { idx[t * 3] = idx[t * 3 + 1] = idx[t * 3 + 2] = 0; glass.tri[t] = -2; }
+  g.index.needsUpdate = true;
   shake = 0.03;
   if (navigator.vibrate) try { navigator.vibrate([20, 15, 60]); } catch (e) {}
   updateCount();
@@ -487,8 +489,8 @@ function stepShards(dt) {
       if (ang > 0) { _sq.setFromAxisAngle(_sv.normalize(), ang); m.quaternion.premultiply(_sq); }
       if (m.position.y < 0.004) { m.position.y = 0.004; s.rest = true; }
     }
-    if (s.age > 1.6) { m.material.opacity = Math.max(0, 1 - (s.age - 1.6) / 1.0); }
-    if (s.age > 2.7) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); shards.splice(i, 1); }
+    if (s.age > 1.6) { s.group.m.opacity = Math.max(0, 1 - (s.age - 1.6) / 1.0); }
+    if (s.age > 2.7) { scene.remove(m); m.geometry.dispose(); if (--s.group.n <= 0) s.group.m.dispose(); shards.splice(i, 1); }
   }
 }
 
@@ -498,7 +500,7 @@ function resetGlass() {
   g.setIndex(new THREE.Uint32BufferAttribute(glass.idx0.slice(), 1));
   glass.tri = glass.tri0.slice(); glass.hp.clear(); glass.broken = 0;
   if (glass.ctx) { glass.ctx.clearRect(0, 0, glass.cv.width, glass.cv.height); glass.ctx.drawImage(glass.base, 0, 0); glass.tex.needsUpdate = true; }
-  for (const s of shards) { scene.remove(s.mesh); s.mesh.geometry.dispose(); s.mesh.material.dispose(); }
+  for (const s of shards) { scene.remove(s.mesh); s.mesh.geometry.dispose(); s.group.m.dispose(); }
   shards.length = 0;
 }
 
