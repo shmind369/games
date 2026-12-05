@@ -17,16 +17,17 @@
   view.prepend(renderer.domElement);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(34, 1, 0.05, 80);
-  scene.add(new THREE.HemisphereLight(0xe9e4ff, 0x4a3f7a, 0.8));
+  const hemi = new THREE.HemisphereLight(0xe9e4ff, 0x4a3f7a, 0.8); scene.add(hemi);
   const key = new THREE.DirectionalLight(0xfff0e0, 0.85); key.position.set(2, 4, 3); scene.add(key);
   const rim = new THREE.DirectionalLight(0x8f9cff, 0.55); rim.position.set(-3, 2.5, -3); scene.add(rim);
 
   const stage = new THREE.Group(); scene.add(stage);
+  let stageDisc = null, stageRing = null;
   (function buildStage() {
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(1, 72), new THREE.MeshLambertMaterial({ color: 0x2c2663 }));
-    disc.rotation.x = -Math.PI / 2; disc.position.y = -0.004; stage.add(disc);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.96, 1, 72), new THREE.MeshBasicMaterial({ color: 0xb6f25c }));
-    ring.rotation.x = -Math.PI / 2; ring.position.y = -0.002; stage.add(ring);
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(1, 72), new THREE.MeshLambertMaterial({ color: 0xffffff }));
+    disc.rotation.x = -Math.PI / 2; disc.position.y = -0.004; stage.add(disc); stageDisc = disc;
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.93, 1.03, 72), new THREE.MeshBasicMaterial({ color: 0xb6f25c }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = -0.002; stage.add(ring); stageRing = ring;
     const c = document.createElement('canvas'); c.width = c.height = 128;
     const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 4, 64, 64, 64);
     gr.addColorStop(0, 'rgba(5,3,25,.55)'); gr.addColorStop(1, 'rgba(5,3,25,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
@@ -40,7 +41,7 @@
   let fitInfo = { center: new THREE.Vector3(0, 1, 0), radius: 1.5 };
   function fitDistance() {
     const vf = camera.fov * Math.PI / 180, hf = 2 * Math.atan(Math.tan(vf / 2) * camera.aspect);
-    return fitInfo.radius * 1.12 / Math.sin(Math.min(vf, hf) / 2);
+    return fitInfo.radius * 1.5 / Math.sin(Math.min(vf, hf) / 2);   // a little roomy: the windows overlay the top and bottom of the view
   }
   function resetView() {
     const d = fitDistance(), c = fitInfo.center;
@@ -56,6 +57,24 @@
   }
   new ResizeObserver(resize).observe(view);
   $('resetView').onclick = resetView;
+
+  /* ================= Background (pixel-art scene + a matching stage) ================= */
+  const BGKEY = 'monstergen.bg', bgThumbs = {};
+  let bgId = 'field';
+  try { const v = localStorage.getItem(BGKEY); if (v && MonsterBG.list.some(b => b.id === v)) bgId = v; } catch (e) {}
+  function setBg(id, quiet) {
+    const info = MonsterBG.list.find(b => b.id === id); if (!info) return;
+    bgId = id; MonsterBG.draw(id, $('bg'));
+    if (stageDisc.material.map) stageDisc.material.map.dispose();
+    stageDisc.material.map = MonsterBG.floorTexture(id); stageDisc.material.needsUpdate = true;
+    stageRing.material.color.set(info.ring);
+    hemi.color.set(info.light[0]); hemi.groundColor.set(info.light[1]); hemi.intensity = info.light[2];
+    if (!quiet) try { localStorage.setItem(BGKEY, id); } catch (e) {}
+  }
+  function bgThumb(id) {      // small preview of a scene for the picker
+    if (!bgThumbs[id]) { const c = document.createElement('canvas'); MonsterBG.draw(id, c); const t = document.createElement('canvas'); t.width = 64; t.height = 48; t.getContext('2d').drawImage(c, 0, 0, 64, 48); bgThumbs[id] = t.toDataURL('image/png'); }
+    return bgThumbs[id];
+  }
 
   /* ================= Library (manifest, rigs, cached parts) ================= */
   let M = null; const RIGS = {};
@@ -166,7 +185,7 @@
     // frame by height and by horizontal spread (seen from a 3/4 view), not by the loose bounding sphere
     fitInfo = { center: box.getCenter(new THREE.Vector3()).add(new THREE.Vector3(0, sz.y * 0.04, 0)), radius: Math.max(0.8, sz.y / 2, Math.hypot(sz.x, sz.z) * 0.4) };
     stage.scale.setScalar(Math.max(1.1, sph.radius * 0.8)); stage.position.set(sph.center.x * 0.2, 0, sph.center.z * 0.5);
-    $('rigTag').innerHTML = `${esc(rig.name)}<br>${esc(rig.sub)}`;
+    $('rigTag').innerHTML = `<span class="h">ほねぐみ</span><span class="s">${esc(rig.sub)}</span><span class="e">(${esc(rig.name)})</span>`;
   }
   function makeClip(rig, name, rest) {
     const A = rig.anim[name], N = Math.max(12, Math.round(A.duration * 20)), per = {};
@@ -258,6 +277,7 @@
       cfg.xform[c.id] = { s: Number.isFinite(s) && s > 0 ? clamp(s, 0.4, 2.2) : 1, r };
     });
     cfg.skin = M.skins.some(s => s.id === inp.skin) ? inp.skin : M.skins[0].id;
+    if (MonsterBG.list.some(b => b.id === inp.bg)) cfg.bg = inp.bg;   // the scene behind the monster (optional; older saves have none)
     Object.entries(M.colors).forEach(([k, s]) => cfg.colors[k] = /^#[0-9a-f]{6}$/i.test((inp.colors || {})[k] || '') ? inp.colors[k].toUpperCase() : s.options[0]);
     ['habitat', 'diet', 'temper', 'ability', 'notes'].forEach(k => { const v = (inp.dex || {})[k]; if (typeof v === 'string' && v.trim()) cfg.dex[k] = v.slice(0, 400); });
     // name is kept apart from the appearance: {mode: auto|manual, seed, text}
@@ -272,6 +292,7 @@
   function exportConfig() {
     const c = JSON.parse(JSON.stringify(state));
     c.id = 'MON-' + pad(state.seed) + (edited ? 'e' : '');
+    c.bg = bgId;
     c.name = { text: nameText(state), mode: state.name.mode, seed: state.name.seed };
     c.layout = mon ? mon.layout : [];     // resolved placement / rotation / scale of every part (for reference)
     return c;
@@ -299,7 +320,9 @@
   /* ================= UI ================= */
   let tab = 'PARTS';
   const catsOfRig = () => { const s = new Set(RIGS[state.rig].slots.map(x => x.cat)); return M.categories.filter(c => s.has(c.id)); };
-  function renderTabs() { $('tabs').innerHTML = M.tabs.map(t => `<button role="tab" data-t="${t}" aria-selected="${t === tab}">${t}</button>`).join(''); }
+  const RIG_JA = { humanoid: 'ヒューマノイド', quadruped: 'クアドラペッド', insect: 'インセクト', serpentine: 'サーペンタイン' };
+  const TAB_LABEL = { RIG: 'ほねぐみ', PARTS: 'パーツ', COLOR: 'いろ', BG: 'はいけい', NOTES: 'メモ' };
+  function renderTabs() { $('tabs').innerHTML = M.tabs.map(t => `<button role="tab" data-t="${t}" aria-selected="${t === tab}">${TAB_LABEL[t] || t}</button>`).join(''); }
   $('tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.t; renderTabs(); renderPanel(); $('panel').scrollTop = 0; });
   function renderId() {
     $('monId').innerHTML = `MON <b>#${pad(state.seed)}</b>${edited ? ' 編集中' : ''}`;
@@ -308,7 +331,7 @@
   function renderPanel() {
     let h = '';
     if (tab === 'RIG') {
-      h += `<div class="sec"><h2>骨格テンプレート</h2><div class="opts">` + M.rigs.map(r => `<button class="chip rigcard" data-rig="${r.id}" aria-pressed="${state.rig === r.id}">${esc(r.name)}<small>${esc(r.sub)}</small></button>`).join('') +
+      h += `<div class="sec"><h2>ほねぐみテンプレート</h2><div class="opts">` + M.rigs.map(r => `<button class="chip rigcard" data-rig="${r.id}" aria-pressed="${state.rig === r.id}">${esc(RIG_JA[r.id] || r.name)}<small>(${esc(r.sub)})</small></button>`).join('') +
         `</div><p class="note">骨格ごとにボーンと動きが別々に用意されています。パーツは共通のライブラリから、骨格に合わせて自動配置されます。</p></div>`;
     } else if (tab === 'PARTS') {
       catsOfRig().forEach(c => {
@@ -316,6 +339,9 @@
           M.parts[c.id].map(p => `<button class="chip" data-cat="${c.id}" data-id="${esc(p.id)}" aria-pressed="${state.parts[c.id] === p.id}">${esc(p.name)}</button>`).join('') + '</div></div>';
       });
       h += `<div class="sec"><h2>表皮</h2><div class="opts">` + M.skins.map(s => `<button class="chip" data-skin="${s.id}" aria-pressed="${state.skin === s.id}">${esc(s.name)}</button>`).join('') + '</div></div>';
+    } else if (tab === 'BG') {
+      h += `<div class="sec"><h2>はいけい</h2><div class="opts">` + MonsterBG.list.map(b => `<button class="chip bgc" data-bg="${b.id}" aria-pressed="${bgId === b.id}"><img src="${bgThumb(b.id)}" alt=""><span>${esc(b.name)}</span></button>`).join('') +
+        `</div><p class="note">モンスターの後ろの景色と、足もとの台座の見た目が変わります。選んだ背景はこの端末に覚えておき、図鑑登録にもいっしょに保存されます。</p></div>`;
     } else if (tab === 'COLOR') {
       for (const [k, s] of Object.entries(M.colors)) {
         const custom = !s.options.map(x => x.toUpperCase()).includes(state.colors[k]);
@@ -338,6 +364,7 @@
   }
   $('panel').addEventListener('click', e => {
     const t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.bg) { setBg(t.dataset.bg); return renderPanel(); }
     if (t.dataset.rig) return setRig(t.dataset.rig);
     if (t.dataset.cat) return choose(t.dataset.cat, t.dataset.id);
     if (t.dataset.roll) return rollCategory(t.dataset.roll);
@@ -392,6 +419,7 @@
   function loadConfig(obj, quiet) {
     const { cfg, missing } = normalize(obj || {});
     state = cfg; edited = !regenSame(cfg);
+    if (cfg.bg) { setBg(cfg.bg); delete state.bg; }
     renderId(); renderPanel(); show({ fit: true });
     if (!quiet) toast(missing.length ? `見つからない項目(${missing.join(', ')})は初期値に置き換えました` : 'モンスターを再現しました');
   }
@@ -404,7 +432,9 @@
     try {
       renderer.render(scene, camera);
       const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), src = renderer.domElement, s = Math.min(src.width, src.height);
-      g.fillStyle = '#2b2562'; g.fillRect(0, 0, 128, 128); g.drawImage(src, (src.width - s) / 2, (src.height - s) / 2, s, s, 0, 0, 128, 128);
+      g.fillStyle = '#2b2562'; g.fillRect(0, 0, 128, 128);
+      const bgc = $('bg'), bs = Math.min(bgc.width, bgc.height); g.drawImage(bgc, (bgc.width - bs) / 2, (bgc.height - bs) / 2, bs, bs, 0, 0, 128, 128);
+      g.drawImage(src, (src.width - s) / 2, (src.height - s) / 2, s, s, 0, 0, 128, 128);
       return c.toDataURL('image/jpeg', 0.8);
     } catch (e) { return ''; }
   }
@@ -502,10 +532,11 @@
       for (const r of M.rigs) RIGS[r.id] = await (await fetch(ASSET + r.file)).json();
       await MonsterNames.load(ASSET + (M.names || 'names.json'));
     } catch (e) { $('loading').textContent = '素材リストを読み込めませんでした'; console.error(e); return; }
-    resize(); renderTabs(); requestAnimationFrame(loop);
+    if (!M.tabs.includes('BG')) M.tabs.splice(Math.max(0, M.tabs.indexOf('NOTES')), 0, 'BG');
+    setBg(bgId, true); resize(); renderTabs(); requestAnimationFrame(loop);
     let start = null; try { const h = decodeURIComponent(location.hash.slice(1)); if (h.startsWith('{')) start = JSON.parse(h); } catch (e) {}
     if (start) loadConfig(start, true); else randomize();
     setTimeout(() => M.categories.forEach(c => M.parts[c.id].forEach(p => loadPart(p).catch(() => {}))), 700);
-    window.MonsterGen = { get state() { return state; }, camera, controls, exportConfig, exportGLB, loadConfig, generate, show: () => applying, setRig, choose, playMode, mon: () => mon, M: () => M };
+    window.MonsterGen = { get state() { return state; }, camera, controls, exportConfig, exportGLB, loadConfig, generate, setBg, get bg() { return bgId; }, show: () => applying, setRig, choose, playMode, mon: () => mon, M: () => M };
   })();
 })();
