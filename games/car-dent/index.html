@@ -20,6 +20,10 @@
     #attacks { display: flex; gap: 8px; align-items: center; flex: 1 1 100%; flex-wrap: wrap; }
     #joy { position: fixed; left: 18px; width: 110px; height: 110px; border-radius: 50%; background: rgba(255,255,255,0.08); border: 2px solid rgba(255,255,255,0.25); touch-action: none; user-select: none; -webkit-user-select: none; }
     #joy i { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(255,210,90,0.8); pointer-events: none; }
+    #eyes { display: flex; gap: 8px; align-items: center; flex: 1 1 100%; flex-wrap: wrap; }
+    #eyes span { font-size: 12px; font-weight: 700; color: #a9b4cc; }
+    #eyes button { height: 30px; padding: 0 10px; font-size: 12px; }
+    #eyes button.on { background: #ffd25a; color: #1a1408; }
     #skins { display: flex; gap: 8px; align-items: center; flex: 1 1 100%; flex-wrap: wrap; }
     #skins span { font-size: 12px; font-weight: 700; color: #a9b4cc; }
     #skins button { height: 30px; padding: 0 10px; font-size: 12px; }
@@ -41,6 +45,7 @@
     <button id="reset" type="button">元に戻す</button>
     <div id="attacks"><span>攻撃</span></div>
     <div id="skins"><span>衣装</span></div>
+    <div id="eyes" class="opts"><span>目</span></div>
   </div>
   <div id="joy" aria-label="キャラ移動"><i></i></div>
   <script type="importmap">
