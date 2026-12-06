@@ -116,5 +116,42 @@ export async function createFighter({ scene, strike, cast, scale = 0.4, onHit })
     if (cur.t >= a.duration) { applyPose(stanceKeys, 0); cur = null; prevTip = null; }
   }
 
-  return { root, model, bones, anims, ATTACKS, play, update, measure, get busy() { return !!cur; } };
+  // コスチューム(テクスチャの色違い): body材質のmapを差し替える
+  let bodyMat = null; model.traverse((o) => { if (o.isMesh) for (const m of [].concat(o.material)) if (m.map) bodyMat = m; });
+  const origMap = bodyMat && bodyMat.map, skinCache = {};
+  function setSkin(name) {
+    if (!bodyMat) return;
+    if (!name || name === "default") { bodyMat.map = origMap; bodyMat.needsUpdate = true; return; }
+    if (!skinCache[name]) {
+      const t = new THREE.TextureLoader().load(`./assets/skins/${name}.jpg`, () => { bodyMat.map = t; bodyMat.needsUpdate = true; });
+      t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.wrapS = origMap.wrapS; t.wrapT = origMap.wrapT;
+      skinCache[name] = t;
+    } else { bodyMat.map = skinCache[name]; bodyMat.needsUpdate = true; }
+  }
+  // 目のシール: 顔の表面の少し手前に、目の画像を貼った板を頭の骨に付ける(元のテクスチャの目は形がゆがんでいて差し替えられないため)
+  const EYE_PX = 0.00052; // 画像1ピクセルあたりの大きさ(頭の骨の座標)
+  const EYE_C = { x: 0.0445, y: 0.0677, z: 0.0441 }, EYE_N = { x: 0.49, y: -0.02, z: 0.87 }, EYE_OFF = 0.006;
+  let eyeMeta = null; const eyeMeshes = [];
+  async function setEyes(name) {
+    for (const m of eyeMeshes) { m.parent && m.parent.remove(m); m.geometry.dispose(); m.material.dispose(); }
+    eyeMeshes.length = 0;
+    if (!name || name === "default" || !bones.Head) return;
+    if (!eyeMeta) eyeMeta = await fetch("./assets/eyes/meta.json").then((r) => r.json());
+    const meta = eyeMeta[name]; if (!meta) return;
+    for (const side of ["L", "R"]) {
+      const sx = side === "R" ? 1 : -1; // R: 頭の+x側(キャラの左目)
+      const tex = await new THREE.TextureLoader().loadAsync(`./assets/eyes/${name}_${side}.png`);
+      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+      const [pw, ph] = meta[side];
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(pw * EYE_PX, ph * EYE_PX), mat);
+      const n = new THREE.Vector3(EYE_N.x * sx, EYE_N.y, EYE_N.z).normalize();
+      const right = new THREE.Vector3(0, 1, 0).cross(n).normalize(), up = n.clone().cross(right);
+      mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, n));
+      mesh.position.set(EYE_C.x * sx, EYE_C.y, EYE_C.z).addScaledVector(n, EYE_OFF);
+      mesh.renderOrder = 5; mesh.frustumCulled = false;
+      bones.Head.add(mesh); eyeMeshes.push(mesh);
+    }
+  }
+  return { root, model, bones, anims, ATTACKS, play, update, measure, setSkin, setEyes, get busy() { return !!cur; } };
 }
