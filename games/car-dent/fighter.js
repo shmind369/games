@@ -116,5 +116,17 @@ export async function createFighter({ scene, strike, cast, scale = 0.4, onHit })
     if (cur.t >= a.duration) { applyPose(stanceKeys, 0); cur = null; prevTip = null; }
   }
 
-  return { root, model, bones, anims, ATTACKS, play, update, measure, get busy() { return !!cur; } };
+  // コスチューム(テクスチャの色違い): body材質のmapを差し替える
+  let bodyMat = null; model.traverse((o) => { if (o.isMesh) for (const m of [].concat(o.material)) if (m.map) bodyMat = m; });
+  const origMap = bodyMat && bodyMat.map, skinCache = {};
+  function setSkin(name) {
+    if (!bodyMat) return;
+    if (!name || name === "default") { bodyMat.map = origMap; bodyMat.needsUpdate = true; return; }
+    if (!skinCache[name]) {
+      const t = new THREE.TextureLoader().load(`./assets/skins/${name}.jpg`, () => { bodyMat.map = t; bodyMat.needsUpdate = true; });
+      t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.wrapS = origMap.wrapS; t.wrapT = origMap.wrapT;
+      skinCache[name] = t;
+    } else { bodyMat.map = skinCache[name]; bodyMat.needsUpdate = true; }
+  }
+  return { root, model, bones, anims, ATTACKS, play, update, measure, setSkin, get busy() { return !!cur; } };
 }

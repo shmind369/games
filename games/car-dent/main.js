@@ -939,6 +939,13 @@ async function initFighter() {
     b.addEventListener("click", () => fighter.play(id));
     box.appendChild(b);
   }
+  const sk = document.getElementById("skins");
+  for (const [id, label] of [["default", "元"], ["blue", "青"], ["green", "緑"], ["pink", "ピンク"], ["black", "黒"], ["white", "白"], ["purple", "紫"]]) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = label; if (id === "default") b.className = "on";
+    b.addEventListener("click", () => { fighter.setSkin(id); for (const x of sk.querySelectorAll("button")) x.classList.toggle("on", x === b); });
+    sk.appendChild(b);
+  }
   window.__dent.fighter = fighter;
   setupMove(reach - 0.035);
   // 車とキャラの両方が見える位置にカメラを置き直す
