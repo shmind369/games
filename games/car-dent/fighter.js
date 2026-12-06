@@ -142,13 +142,14 @@ export async function createFighter({ scene, strike, cast, scale = 0.4, onHit })
       const sx = side === "R" ? 1 : -1; // R: 頭の+x側(キャラの左目)
       const tex = await new THREE.TextureLoader().loadAsync(`./assets/eyes/${name}_${side}.png`);
       tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-      const [pw, ph] = meta[side];
+      const [pw, ph, ax = 0.5, ay = 0.5] = meta[side]; // ax,ay: 画像の中で黒目(目の中心)がある位置(0〜1、上が0)
       const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(pw * EYE_PX, ph * EYE_PX), mat);
       const n = new THREE.Vector3(EYE_N.x * sx, EYE_N.y, EYE_N.z).normalize();
       const right = new THREE.Vector3(0, 1, 0).cross(n).normalize(), up = n.clone().cross(right);
       mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, n));
-      mesh.position.set(EYE_C.x * sx, EYE_C.y, EYE_C.z).addScaledVector(n, EYE_OFF);
+      // 眉毛つきの画像でも、黒目が元の目の位置に来るようにずらす
+      mesh.position.set(EYE_C.x * sx, EYE_C.y, EYE_C.z).addScaledVector(n, EYE_OFF).addScaledVector(up, (ay - 0.5) * ph * EYE_PX).addScaledVector(right, (0.5 - ax) * pw * EYE_PX);
       mesh.renderOrder = 5; mesh.frustumCulled = false;
       bones.Head.add(mesh); eyeMeshes.push(mesh);
     }

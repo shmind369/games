@@ -947,7 +947,7 @@ async function initFighter() {
     sk.appendChild(b);
   }
   const ey = document.getElementById("eyes");
-  for (const [id, label] of [["default", "元"], ["blue", "青"], ["red", "赤"], ["brown", "茶"]]) {
+  for (const [id, label] of [["default", "元"], ["blue", "青"], ["red", "赤"], ["brown", "茶"], ["grey", "灰眉"]]) {
     const b = document.createElement("button");
     b.type = "button"; b.textContent = label; if (id === "default") b.className = "on";
     b.addEventListener("click", async () => { for (const x of ey.querySelectorAll("button")) x.classList.toggle("on", x === b); await fighter.setEyes(id); });
