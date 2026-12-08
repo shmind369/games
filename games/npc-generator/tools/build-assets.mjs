@@ -14,7 +14,11 @@ const browser = await chromium.launch({ args: ['--allow-file-access-from-files']
 const page = await browser.newPage();
 page.on('pageerror', e => { console.error(e); process.exitCode = 1; });
 await page.goto(pathToFileURL(path.join(here, 'build-assets.html')).href);
-const res = await page.evaluate(() => window.buildAll());
+const texDir = path.join(here, 'eye-tex');
+const textures = {};
+for (const f of fs.readdirSync(texDir).filter(f => f.endsWith('.png'))) textures[f.replace('.png', '')] = 'data:image/png;base64,' + fs.readFileSync(path.join(texDir, f)).toString('base64');
+const texMeta = JSON.parse(fs.readFileSync(path.join(texDir, 'eyes.json'), 'utf8'));
+const res = await page.evaluate(([t, m]) => window.buildAll(t, m), [textures, texMeta]);
 await browser.close();
 fs.writeFileSync(path.join(assets, 'rig.json'), JSON.stringify(res.rig, null, 2) + '\n');
 for (const p of res.parts) {

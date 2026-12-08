@@ -134,6 +134,10 @@
     const m = new THREE.MeshToonMaterial({ color: src.color.clone(), gradientMap, skinning: true, morphTargets: morph,
       transparent: src.transparent, opacity: src.opacity, side: src.side, depthWrite: !src.transparent });
     if (src.emissive) m.emissive.copy(src.emissive);
+    if (src.map) { // 絵の目(テクスチャ付き): 色変換なしで表示し、陰影で暗くならないよう少し自己発光させる
+      src.map.encoding = THREE.LinearEncoding; src.map.needsUpdate = true;
+      m.map = src.map; m.emissive.set(0x707070); m.emissiveMap = src.map; m.alphaTest = 0.02;
+    }
     m.name = src.name; m.userData.src = src;
     return m;
   }
@@ -396,6 +400,7 @@
     const out = new THREE.MeshStandardMaterial({ name: m.name, color: m.color.clone(), roughness: 0.85, metalness: 0,
       transparent: m.transparent, opacity: m.opacity, side: m.side, skinning: true, morphTargets: m.morphTargets });
     if (s && s.emissive) out.emissive.copy(s.emissive);
+    if (s && s.map) out.map = s.map;
     return out;
   }
   function exportGLB() {

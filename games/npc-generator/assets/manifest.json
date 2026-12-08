@@ -206,6 +206,26 @@
         "id": "eyes_06",
         "name": "きらきら",
         "file": "eyes/eyes_06.glb"
+      },
+      {
+        "id": "eyes_07",
+        "name": "絵・茶つり目",
+        "file": "eyes/eyes_07.glb"
+      },
+      {
+        "id": "eyes_08",
+        "name": "絵・青ぱっちり",
+        "file": "eyes/eyes_08.glb"
+      },
+      {
+        "id": "eyes_09",
+        "name": "絵・怒り目",
+        "file": "eyes/eyes_09.glb"
+      },
+      {
+        "id": "eyes_10",
+        "name": "絵・紫の目",
+        "file": "eyes/eyes_10.glb"
       }
     ],
     "brows": [

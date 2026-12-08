@@ -55,7 +55,12 @@
     Accent: { color: 0xD8B04A },
     Accent_Cloth: { color: 0xB8433A, side: THREE.DoubleSide },
   };
+  // 絵の目(テクスチャ)用: 'Eye_Tex:<名前>' というキーで、画像は build-assets.html から TEXTURES に渡される
+  const TEXTURES = {};
   function makeMaterial(name) {
+    if (name.indexOf('Eye_Tex:') === 0) {
+      return new THREE.MeshStandardMaterial({ name: 'Eye_Tex', map: TEXTURES[name.slice(8)], roughness: 0.85, metalness: 0, transparent: true, side: THREE.FrontSide });
+    }
     const d = MATS[name];
     const m = new THREE.MeshStandardMaterial({ name, color: d.color, roughness: 0.85, metalness: 0,
       side: d.side || THREE.FrontSide, transparent: !!d.transparent, opacity: d.opacity == null ? 1 : d.opacity });
@@ -72,6 +77,7 @@
   const tpl = {
     sphere: (w = 24, h = 16) => tplCache['s' + w + h] || (tplCache['s' + w + h] = weld(new THREE.SphereGeometry(1, w, h))),
     cyl: (seg, rings) => tplCache['c' + seg + '_' + rings] || (tplCache['c' + seg + '_' + rings] = weld(new THREE.CylinderGeometry(1, 1, 1, seg, rings, true))),
+    plane: (w = 14, h = 10) => tplCache['p' + w + '_' + h] || (tplCache['p' + w + '_' + h] = weld(new THREE.PlaneGeometry(2, 2, w, h))),
     torus: () => tplCache.t || (tplCache.t = weld(new THREE.TorusGeometry(1, 0.14, 10, 48))),
   };
 
@@ -290,6 +296,21 @@
       eyeEl('Highlight', x * EYE_X, EYE_Y, -0.0053, -0.0087, 0.0088, [0.003, 0.0033, 0.003]),
       eyeEl('Lash', x * EYE_X, EYE_Y, 0, 0.0233, 0.002, [0.0225, 0.0029, 0.006], x * 0.1)],
   };
+  // 絵の目: 顔の表面(上顔の共通の楕円体)に沿って曲げた板に、目の絵(透過PNG)を貼る。黒目の位置(ax, ay)を元の目の位置に合わせる
+  const TEX_EYES = {};  // name -> {L:[w,h,ax,ay], R:[...]}  (build-assets.html から設定)
+  const TEX_K = 0.00068;  // 画像1ピクセルあたりの大きさ(頭部座標)
+  function texEye(name, x) {
+    const m = TEX_EYES[name][x > 0 ? 'R' : 'L'], pw = m[0] * TEX_K, ph = m[1] * TEX_K, ax = m[2], ay = m[3];
+    const xe = x * EYE_X, ye = EYE_Y;
+    return { tpl: tpl.plane(14, 10), mat: 'Eye_Tex:' + name + '_' + (x > 0 ? 'R' : 'L'), bone: 'Head',
+      uv: p => [(p.x + 1) / 2, (p.y + 1) / 2],
+      map: p => {
+        const fx = xe + ((p.x + 1) / 2 - ax) * pw, fy = ye - ((1 - (p.y + 1) / 2) - ay) * ph;
+        const z = HR[2] * Math.sqrt(Math.max(0, 1 - (fx / HR[0]) ** 2 - (fy / HR[1]) ** 2));
+        const n = new V3(fx / HR[0] ** 2, fy / HR[1] ** 2, z / HR[2] ** 2).normalize();
+        return new V3(fx, fy, z).addScaledVector(n, 0.0016).add(v(HC));
+      } };
+  }
   const BROWS = {
     thick: x => [faceEl('Hair', x * 0.055, 0.058, 0, 0, 0.0, [0.027, 0.0078, 0.007], x * -0.08)],
     thin: x => [faceEl('Hair', x * 0.057, 0.064, 0, 0, 0.0, [0.029, 0.0045, 0.005], x * 0.2)],
@@ -583,6 +604,10 @@
     { file: 'eyes/eyes_03.glb', meta: { category: 'eyes', id: 'eyes_03', name: 'つぶら' }, prims: () => [...EYES.dot(1), ...EYES.dot(-1)] },
     { file: 'eyes/eyes_04.glb', meta: { category: 'eyes', id: 'eyes_04', name: 'たれ目' }, prims: () => [...EYES.droop(1), ...EYES.droop(-1)] },
     { file: 'eyes/eyes_05.glb', meta: { category: 'eyes', id: 'eyes_05', name: 'ジト目' }, prims: () => [...EYES.sleepy(1), ...EYES.sleepy(-1)] },
+    { file: 'eyes/eyes_07.glb', meta: { category: 'eyes', id: 'eyes_07', name: '絵・茶つり目' }, prims: () => [texEye('brown2', 1), texEye('brown2', -1)] },
+    { file: 'eyes/eyes_08.glb', meta: { category: 'eyes', id: 'eyes_08', name: '絵・青ぱっちり' }, prims: () => [texEye('blue2', 1), texEye('blue2', -1)] },
+    { file: 'eyes/eyes_09.glb', meta: { category: 'eyes', id: 'eyes_09', name: '絵・怒り目' }, prims: () => [texEye('angry', 1), texEye('angry', -1)] },
+    { file: 'eyes/eyes_10.glb', meta: { category: 'eyes', id: 'eyes_10', name: '絵・紫の目' }, prims: () => [texEye('purple', 1), texEye('purple', -1)] },
     { file: 'eyes/eyes_06.glb', meta: { category: 'eyes', id: 'eyes_06', name: 'きらきら' }, prims: () => [...EYES.sparkle(1), ...EYES.sparkle(-1)] },
     { file: 'brows/brows_01.glb', meta: { category: 'brows', id: 'brows_01', name: '太眉' }, prims: () => [...BROWS.thick(1), ...BROWS.thick(-1)] },
     { file: 'brows/brows_02.glb', meta: { category: 'brows', id: 'brows_02', name: '細眉' }, prims: () => [...BROWS.thin(1), ...BROWS.thin(-1)] },
@@ -627,7 +652,7 @@
     const matOrder = [];
     prims0.forEach(p => { if (!matOrder.includes(p.mat)) matOrder.push(p.mat); });
     const order = []; matOrder.forEach(m => prims0.forEach((p, i) => { if (p.mat === m) order.push(i); }));
-    const P = [], N = [], SI = [], SW = [], M = variants.map(() => []), IDX = [], groups = [], used = variants.map(() => false);
+    const P = [], N = [], UV = [], SI = [], SW = [], M = variants.map(() => []), IDX = [], groups = [], used = variants.map(() => false);
     let vbase = 0;
     for (const m of matOrder) {
       const gStart = IDX.length;
@@ -641,6 +666,7 @@
         for (let k = 0; k < n; k++) {
           const x = pos0[k * 3], y = pos0[k * 3 + 1], z = pos0[k * 3 + 2];
           P.push(x, y, z); N.push(nrm[k * 3], nrm[k * 3 + 1], nrm[k * 3 + 2]);
+          if (pr.uv) { const t = pr.tpl.attributes.position, q = pr.uv(new V3(t.getX(k), t.getY(k), t.getZ(k))); UV.push(q[0], q[1]); }
           variants.forEach((va, vi) => {
             const d0 = vpos[vi][k * 3] - x, d1 = vpos[vi][k * 3 + 1] - y, d2 = vpos[vi][k * 3 + 2] - z;
             if (Math.abs(d0) + Math.abs(d1) + Math.abs(d2) > 1e-6) used[vi] = true;
@@ -662,6 +688,7 @@
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+    if (UV.length) geo.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2));
     geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(SI, 4));
     geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(SW, 4));
     geo.setIndex(IDX);
@@ -706,5 +733,5 @@
       try { new THREE.GLTFExporter().parse(obj, r => res(r), { binary: true }); } catch (e) { rej(e); }
     });
   }
-  window.NPCParts = { RIG, PARTS, MATS, buildPartObject, exportGLB };
+  window.NPCParts = { RIG, PARTS, MATS, TEXTURES, TEX_EYES, buildPartObject, exportGLB };
 })();
