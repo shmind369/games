@@ -224,12 +224,13 @@
     for (const [x] of SIDES) {
       out.push(onSurface('Blush', D, [x * 0.6, -0.33, 0.74], [0.024, 0.013, 0.005], 0.003)); // cheeks
       const e = ear;
-      out.push(ellipsoid('Skin', 'Head', [x * e.out, HC[1] + e.y, -0.018], e.r, [e.pitch, x * (Math.PI / 2 + e.yaw), 0], [16, 12]));
+      // 頭に沿って寝かせた小さな耳(板状)。上端だけ少し外・後ろへ傾けて、控えめな尖りを残す
+      out.push(ellipsoid('Skin', 'Head', [x * e.out, HC[1] + e.y, -0.018], e.r, [e.pitch, -x * e.yaw, -x * e.tilt], [16, 12]));
     }
     return out;
   }
   // One standard ear for every head (size, shape and position are identical), so heads only differ by their face shape.
-  const STD_EAR = { out: 0.164, y: 0.0, r: [0.015, 0.03, 0.068], pitch: -0.32, yaw: 0.42 };
+  const STD_EAR = { out: 0.152, y: 0.004, r: [0.011, 0.046, 0.026], pitch: 0.0, yaw: 0.35, tilt: 0.4 };
   const EARS = { pointed: STD_EAR, long: STD_EAR, small: STD_EAR, round: STD_EAR, big: STD_EAR };
 
   /* ---------------- eyes / brows (anchored on the shared upper-face surface) ---------------- */
