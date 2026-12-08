@@ -205,6 +205,24 @@
     sharp: (u) => { const t = clamp((-u.y - 0.1) / 0.9, 0, 1);
       return new V3(u.x * HR[0] * (1 + 0.05 * Math.sin(Math.PI * Math.min(1, t * 2)) - 0.34 * t ** 2), u.y * HR[1] * (1 + 0.16 * t ** 2.2), u.z * HR[2] * (1 - 0.06 * t)); },
   };
+  // ゲームキャラ風のシャープな輪郭: 目より上(u.y > -0.25)は一切変えず、頬から下だけを
+  // 「頬を少し狭く → あごへ向かって直線的に細く → 下あごに角 → あご先を細く尖らせて少し長く」に作り替える
+  const SHARPEN = { round: 0.85, long: 0.6, square: 0.7, heart: 0.4, chubby: 0.75, sharp: 0.3 };
+  for (const kind of Object.keys(HEAD_DEFORM)) {
+    const base = HEAD_DEFORM[kind], k = SHARPEN[kind];
+    HEAD_DEFORM[kind] = (u) => {
+      const q = base(u), t = clamp((-u.y - 0.25) / 0.75, 0, 1);
+      if (t <= 0) return q;
+      const sm = t * t * (3 - 2 * t);                                   // 頬の横幅を少し狭く(なめらかに)
+      const jaw = Math.pow(clamp((t - 0.18) / 0.82, 0, 1), 1.12);        // 頬から下あごへ、ほぼ直線的に細く(角度がつく)
+      const tip = Math.pow(t, 4.5);                                      // あご先だけをさらに細く尖らせる
+      const w = 1 - k * (0.06 * sm + 0.2 * jaw + 0.15 * tip);
+      q.x = (q.x) * w;
+      q.z = q.z * (1 - k * (0.04 * jaw + 0.07 * tip)) + k * 0.012 * tip * Math.max(0, u.z); // あご先を少し前へ
+      q.y = q.y * (1 + k * (0.09 * t * t + 0.1 * tip));                  // 顔の縦を少し伸ばす(あごが下へ)
+      return q;
+    };
+  }
   function surfaceFrame(deform, dir) {
     const u = v(dir).normalize(), p = deform(u);
     const n = new V3(p.x / (HR[0] ** 2), p.y / (HR[1] ** 2), p.z / (HR[2] ** 2)).normalize();
