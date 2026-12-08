@@ -7,7 +7,11 @@
 <script src="../vendor/GLTFExporter.js"></script>
 <script src="part-lib.js"></script>
 <script>
-window.buildAll = async function () {
+const loadImg = (src) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+// textures: { 'brown2_L': dataURL, ... }, texMeta: eye-tex/eyes.json
+window.buildAll = async function (textures, texMeta) {
+  Object.assign(NPCParts.TEX_EYES, texMeta || {});
+  for (const k in textures || {}) { const t = new THREE.Texture(await loadImg(textures[k])); t.needsUpdate = true; NPCParts.TEXTURES[k] = t; }
   const out = [];
   for (const def of NPCParts.PARTS) {
     const buf = await NPCParts.exportGLB(NPCParts.buildPartObject(def));
