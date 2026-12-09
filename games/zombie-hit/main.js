@@ -1,7 +1,10 @@
-// ZOMBIE HIT - tap the zombie; each body part reacts differently.
+// ZOMBIE HIT - tap the zombie; each body part reacts differently, and it attacks once it reaches you.
 //   head -> big backward recoil / shoulder & arm -> half-turn recoil / chest & belly -> flinches but keeps coming / below the knee -> kneels
+// Every motion is a keyframed clip inside assets/zombie.glb (5-8 keys each, see tools/motions.js).
+// Walk / Idle are the base layer; hit reactions and the attack are played additively on top.
 import * as THREE from 'three';
 import { GLTFLoader } from '../car-dent/vendor/loaders/GLTFLoader.js';
+import { ATTACK_HIT_TIME } from './tools/motions.js';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
@@ -20,68 +23,50 @@ const rim = new THREE.DirectionalLight(0x8090ff, 0.8); rim.position.set(-2, 2, -
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ color: 0x34322f, roughness: 1 }));
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 
-const START_Z = -4.5, STOP_Z = 0.15, SPEED = 0.32;
-const label = document.getElementById('label');
-let zombie, mesh, mixer, act = {}, bones = {}, rest = {};
-const state = { z: START_Z, push: 0, reacts: [], mode: 'walk', reached: false };
+const START_Z = -4.5, STOP_Z = 0.15, SPEED = 0.32, ATTACK_EVERY = 2.4;
+const label = document.getElementById('label'), hurt = document.getElementById('hurt');
+let zombie, mesh, mixer, act = {}, bones = {};
+const state = { z: START_Z, push: 0, reached: false, attackCool: 0.5, attacking: false, bitten: false, shake: 0 };
+
+// how each reaction moves the zombie: which clip, how long it stops walking, knock-back, label
+const REACT = {
+  head: { clip: () => 'HitHead', stop: 0.9, knock: 0.35, label: () => '頭!', interrupt: true },
+  arm: { clip: s => (s > 0 ? 'HitArmL' : 'HitArmR'), stop: 0.6, knock: 0.15, label: s => (s > 0 ? '左肩・腕!' : '右肩・腕!'), interrupt: true },
+  body: { clip: () => 'HitBody', stop: 0, knock: 0.06, label: () => '胴!', interrupt: false },
+  knee: { clip: s => (s > 0 ? 'KneelL' : 'KneelR'), stop: 2.3, knock: 0, label: () => '膝下!', interrupt: true },
+};
+const LAYERED = ['HitHead', 'HitArmL', 'HitArmR', 'HitBody', 'KneelL', 'KneelR', 'Attack'];
 
 new GLTFLoader().load('assets/zombie.glb', g => {
   zombie = g.scene; scene.add(zombie);
   zombie.traverse(o => { if (o.isSkinnedMesh) { mesh = o; o.castShadow = true; o.frustumCulled = false; } if (o.isBone) { bones[o.name] = o; } });
-  rest.hips = bones.Hips.position.clone();
   mesh.material.emissive = new THREE.Color(0x000000);
   mixer = new THREE.AnimationMixer(zombie);
-  for (const c of g.animations) act[c.name] = mixer.clipAction(c);
+  for (const c of g.animations) {
+    if (LAYERED.includes(c.name)) {
+      // the first key of these clips is the rest pose, so making them additive turns every key into an offset
+      const a = mixer.clipAction(THREE.AnimationUtils.makeClipAdditive(c.clone()));
+      a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = false; act[c.name] = a;
+    } else act[c.name] = mixer.clipAction(c);
+  }
   act.Walk.play(); act.Idle.play(); act.Idle.setEffectiveWeight(0);
+  mixer.addEventListener('finished', e => { if (e.action === act.Attack) state.attacking = false; });
   reset();
-  window.zombieHit = { hit, setTime, state, bones, act, screenOf: n => { const v = bones[n].getWorldPosition(new THREE.Vector3()).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; }, last: () => state.reacts.map(r => r.kind + ':' + r.side).join(',') };
+  window.zombieHit = { hit, setTime, state, bones, act, screenOf: n => { const v = bones[n].getWorldPosition(new THREE.Vector3()).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; },
+    last: () => LAYERED.filter(n => act[n].isRunning()).join(',') };
 });
 
-/* ---------- reactions: offsets (euler, radians) layered on top of the Walk / Idle animation ---------- */
-// each pose: bone -> [x, y, z]; 'hips' -> [dx, dy, dz] (metres); side: +1 = zombie's left, -1 = its right
-const POSES = {
-  head: () => ({ Spine: [-0.32, 0, 0], Chest: [-0.4, 0, 0], Neck: [-0.35, 0, 0], Head: [-0.7, 0, 0.15],
-    LeftArm: [0.35, 0, 0.3], RightArm: [0.35, 0, -0.3], LeftForeArm: [-0.25, 0, 0], RightForeArm: [-0.25, 0, 0],
-    LeftUpLeg: [0.15, 0, 0], RightUpLeg: [0.15, 0, 0], hips: [0, -0.02, -0.05] }),
-  arm: s => ({ Hips: [0, -s * 0.25, 0], Spine: [-0.08, -s * 0.38, s * 0.07], Chest: [-0.1, -s * 0.45, s * 0.12], Neck: [0, s * 0.2, -s * 0.05], Head: [-0.05, s * 0.25, -s * 0.12],
-    [(s > 0 ? 'Left' : 'Right') + 'Shoulder']: [0.25, 0, s * 0.2], [(s > 0 ? 'Left' : 'Right') + 'Arm']: [0.75, 0, s * 0.25], [(s > 0 ? 'Left' : 'Right') + 'ForeArm']: [-0.35, 0, 0],
-    [(s > 0 ? 'Right' : 'Left') + 'Arm']: [-0.3, 0, s * 0.12], hips: [0, -0.01, -0.03] }),
-  body: () => ({ Spine: [-0.18, 0, 0], Chest: [-0.24, 0, 0], Neck: [0.12, 0, 0], Head: [0.15, 0, 0], LeftArm: [0.25, 0, 0.15], RightArm: [0.25, 0, -0.15] }),
-  knee: s => {
-    const H = s > 0 ? 'Left' : 'Right', O = s > 0 ? 'Right' : 'Left';
-    return { [H + 'UpLeg']: [0.25, 0, 0], [H + 'Leg']: [1.25, 0, 0], [H + 'Foot']: [0.5, 0, 0],
-      [O + 'UpLeg']: [-0.95, 0, 0], [O + 'Leg']: [0.75, 0, 0], [O + 'Foot']: [0.25, 0, 0],
-      Spine: [0.12, 0, 0], Chest: [0.1, 0, 0], Neck: [-0.15, 0, 0], Head: [-0.2, 0, s * 0.1],
-      LeftArm: [-0.25, 0, 0.1], RightArm: [-0.25, 0, -0.1], hips: [0, -0.33, 0.04] };
-  },
-};
-// envelope: rise (attack) -> hold -> fall (seconds), plus how the zombie moves
-const TIMING = {
-  head: { a: 0.12, h: 0.45, f: 0.8, stop: true, knock: 0.35, label: '頭!' },
-  arm: { a: 0.1, h: 0.3, f: 0.6, stop: true, knock: 0.15, label: '' },
-  body: { a: 0.07, h: 0.08, f: 0.35, stop: false, knock: 0.06, label: '胴!' },
-  knee: { a: 0.28, h: 1.4, f: 0.7, stop: true, knock: 0.0, label: '膝下!' },
-};
-const ease = t => t * t * (3 - 2 * t);
-function envelope(r, t) {
-  const T = TIMING[r.kind];
-  if (t < T.a) { const u = t / T.a; return r.kind === 'knee' ? ease(u) : 1 - (1 - u) ** 3; }
-  if (t < T.a + T.h) return 1;
-  if (t < T.a + T.h + T.f) return 1 - ease((t - T.a - T.h) / T.f);
-  return 0;
-}
-
-const REGION = { Head: 'head', Neck: 'head', Chest: 'body', Spine: 'body', Hips: 'body', LeftUpLeg: 'body', RightUpLeg: 'body',
-  LeftShoulder: 'arm', LeftArm: 'arm', LeftForeArm: 'arm', LeftHand: 'arm', RightShoulder: 'arm', RightArm: 'arm', RightForeArm: 'arm', RightHand: 'arm',
-  LeftLeg: 'knee', LeftFoot: 'knee', RightLeg: 'knee', RightFoot: 'knee' };
-
+let stopTimer = 0;
 function hit(kind, side, point) {
-  // a new hit of the same kind restarts it; kneeling is not interrupted by other hits except head
-  state.reacts = state.reacts.filter(r => r.kind !== kind);
-  state.reacts.push({ kind, side, t: 0 });
-  state.push += TIMING[kind].knock;
-  const arm = kind === 'arm' ? (side > 0 ? '左肩・腕!' : '右肩・腕!') : TIMING[kind].label;
-  showLabel(arm);
+  const R = REACT[kind], name = R.clip(side), a = act[name];
+  if (R.interrupt) {
+    for (const n of LAYERED) if (n !== name && n !== 'HitBody' && act[n].isRunning()) act[n].fadeOut(0.12);
+    if (state.attacking) { state.attacking = false; state.attackCool = ATTACK_EVERY; }
+  }
+  a.stop(); a.reset(); a.setEffectiveWeight(1); a.play();
+  stopTimer = Math.max(stopTimer, R.stop);
+  state.push += R.knock;
+  showLabel(R.label(side));
   flash = 0.18;
   if (point) burst(point);
 }
@@ -123,66 +108,77 @@ renderer.domElement.addEventListener('pointerdown', e => {
   const side = name.startsWith('Left') ? 1 : name.startsWith('Right') ? -1 : 0;
   hit(kind, side || 1, hitInfo.point);
 });
+const REGION = { Head: 'head', Neck: 'head', Chest: 'body', Spine: 'body', Hips: 'body', LeftUpLeg: 'body', RightUpLeg: 'body',
+  LeftShoulder: 'arm', LeftArm: 'arm', LeftForeArm: 'arm', LeftHand: 'arm', RightShoulder: 'arm', RightArm: 'arm', RightForeArm: 'arm', RightHand: 'arm',
+  LeftLeg: 'knee', LeftFoot: 'knee', RightLeg: 'knee', RightFoot: 'knee' };
+
+/* ---------- the zombie's attack ---------- */
+function startAttack() {
+  state.attacking = true; state.bitten = false;
+  const a = act.Attack; a.stop(); a.reset(); a.setEffectiveWeight(1); a.play();
+}
+function bite() {
+  state.bitten = true; state.shake = 0.35;
+  hurt.style.transition = 'none'; hurt.style.opacity = 1;
+  requestAnimationFrame(() => { hurt.style.transition = 'opacity .7s'; hurt.style.opacity = 0; });
+  showLabel('ガブッ!');
+}
 
 /* ---------- loop ---------- */
-const q = new THREE.Quaternion(), e3 = new THREE.Euler();
-function applyReactions() {
-  const off = {}, hips = [0, 0, 0];
-  let stop = 0;
-  for (const r of state.reacts) {
-    const w = envelope(r, r.t), pose = POSES[r.kind](r.side);
-    if (TIMING[r.kind].stop) stop = Math.max(stop, Math.min(1, w * 1.5));
-    for (const b in pose) {
-      if (b === 'hips') { for (let k = 0; k < 3; k++) hips[k] += pose[b][k] * w; continue; }
-      const o = off[b] || (off[b] = [0, 0, 0]); for (let k = 0; k < 3; k++) o[k] += pose[b][k] * w;
-    }
-  }
-  for (const b in off) { e3.set(off[b][0], off[b][1], off[b][2], 'XYZ'); bones[b].quaternion.multiply(q.setFromEuler(e3)); }
-  bones.Hips.position.x += hips[0]; bones.Hips.position.y += hips[1]; bones.Hips.position.z += hips[2];
-  return stop;
-}
-// bones the clips do not drive (shoulders) must start from the bind pose every frame, or the offsets would pile up
-function resetPose() { for (const b in bones) bones[b].quaternion.identity(); bones.Hips.position.copy(rest.hips); }
 function setWalkWeight(w) { act.Walk.setEffectiveWeight(w); act.Idle.setEffectiveWeight(1 - w); }
-
 let walkW = 1;
 function update(dt) {
-  for (const r of state.reacts) r.t += dt;
-  state.reacts = state.reacts.filter(r => r.t < TIMING[r.kind].a + TIMING[r.kind].h + TIMING[r.kind].f);
-  const stopNow = state.reacts.some(r => TIMING[r.kind].stop && r.t < TIMING[r.kind].a + TIMING[r.kind].h + TIMING[r.kind].f * 0.5);
-  const target = state.reached || stopNow ? 0 : 1;
+  stopTimer = Math.max(0, stopTimer - dt);
+  const target = state.reached || stopTimer > 0 || state.attacking ? 0 : 1;
   walkW += (target - walkW) * Math.min(1, dt * 6);
   setWalkWeight(walkW);
-  resetPose();
+  // attack when close
+  if (state.reached && !state.attacking && stopTimer === 0) {
+    state.attackCool -= dt;
+    if (state.attackCool <= 0) { state.attackCool = ATTACK_EVERY; startAttack(); }
+  }
   mixer.update(dt);
-  applyReactions();
+  if (state.attacking && !state.bitten && act.Attack.time >= ATTACK_HIT_TIME) bite();
   // forward motion, knock-back
   const pushV = state.push * Math.min(1, dt * 8); state.push -= pushV;
   state.z += SPEED * walkW * dt - pushV;
   state.z = Math.max(START_Z - 0.5, state.z);
-  if (state.z >= STOP_Z) { state.z = STOP_Z; state.reached = true; }
+  if (state.z >= STOP_Z) { if (!state.reached) state.attackCool = 0.5; state.z = STOP_Z; state.reached = true; }
+  else if (state.z < STOP_Z - 0.08) state.reached = false;
   zombie.position.z = state.z;
-  // hit flash
+  // hit flash, camera shake, particles
   flash = Math.max(0, flash - dt);
   mesh.material.emissive.setRGB(flash * 3, flash * 0.4, flash * 0.3);
+  state.shake = Math.max(0, state.shake - dt);
+  const k = state.shake * 0.12;
+  camera.position.set(CAM.x + (Math.random() - 0.5) * k, CAM.y + (Math.random() - 0.5) * k, CAM.z);
   for (let i = parts.length - 1; i >= 0; i--) {
     const p = parts[i]; p.life -= dt; p.v.y -= 4.5 * dt; p.m.position.addScaledVector(p.v, dt);
     if (p.m.position.y < 0.005) { p.m.position.y = 0.005; p.v.set(0, 0, 0); }
     if (p.life <= 0) { scene.remove(p.m); parts.splice(i, 1); }
   }
 }
-function reset() { state.z = START_Z; state.push = 0; state.reacts = []; state.reached = false; walkW = 1; }
+const CAM = camera.position.clone();
+function reset() {
+  state.z = START_Z; state.push = 0; state.reached = false; state.attacking = false; state.attackCool = 0.5; stopTimer = 0; walkW = 1;
+  for (const n of LAYERED) act[n].stop();
+}
 document.getElementById('reset').onclick = reset;
 
-// debug / screenshots: freeze at a given reaction time
+// debug / screenshots: freeze one clip at time t ('attack' plays Attack over Idle)
 function setTime(kind, side, t, z) {
-  state.reacts = kind ? [{ kind, side, t }] : []; state.z = z == null ? 0 : z; state.push = 0;
-  resetPose(); mixer.setTime(0); setWalkWeight(kind && TIMING[kind].stop ? 0 : 1); mixer.update(0);
-  applyReactions(); zombie.position.z = state.z; paused = true; renderer.render(scene, camera);
+  for (const n of LAYERED) act[n].stop();
+  state.z = z == null ? 0 : z; state.push = 0;
+  const name = kind === 'attack' ? 'Attack' : kind ? REACT[kind].clip(side) : null;
+  setWalkWeight(kind && (kind === 'attack' || REACT[kind].stop) ? 0 : 1);
+  act.Walk.time = 0; act.Idle.time = 0;
+  if (name) { const a = act[name]; a.reset(); a.setEffectiveWeight(1); a.play(); a.time = t; }
+  mixer.update(0);
+  zombie.position.z = state.z; paused = true; renderer.render(scene, camera);
 }
 let paused = false;
 
-function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.fov = w < h ? 55 : 42; camera.updateProjectionMatrix(); camera.lookAt(0, 0.95, -0.6); }
+function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.fov = w < h ? 55 : 42; camera.updateProjectionMatrix(); camera.position.copy(CAM); camera.lookAt(0, 0.95, -0.6); }
 addEventListener('resize', resize); resize();
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => { const dt = Math.min(0.05, clock.getDelta()); if (zombie && !paused) update(dt); renderer.render(scene, camera); });

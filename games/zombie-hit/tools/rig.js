@@ -1,9 +1,10 @@
 // Auto-rig for the uploaded Tripo zombie: normalise (face +Z, 1.7 m, feet on y=0), build a humanoid
-// skeleton (same bone names as NPC GENERATOR), compute skin weights, add Idle / Walk clips, export GLB.
+// skeleton (same bone names as NPC GENERATOR), compute skin weights, add the motions (tools/motions.js), export GLB.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { makeClips } from './motions.js';
 
 // joint positions measured on the normalised model (metres)
 export const JOINTS = {
@@ -114,49 +115,6 @@ function smoothWeights(geo, nb, passes) {
   }
 }
 
-// animation clips: rotations are offsets from the (already hunched) bind pose
-export function makeClips(hipsPos) {
-  const q = (x, y, z) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'XYZ')).toArray();
-  function clip(name, dur, frames, poseAt) {
-    const times = [], tr = {};
-    for (let i = 0; i <= frames; i++) {
-      const t = i / frames, pose = poseAt(t * Math.PI * 2); times.push(t * dur);
-      for (const b in pose) (tr[b] = tr[b] || []).push(...(b === 'Hips.position' ? pose[b] : q(...pose[b])));
-    }
-    return new THREE.AnimationClip(name, dur, Object.keys(tr).map(k => k === 'Hips.position'
-      ? new THREE.VectorKeyframeTrack(k, times, tr[k]) : new THREE.QuaternionKeyframeTrack(k + '.quaternion', times, tr[k])));
-  }
-  const s = Math.sin, c = Math.cos, [hx, hy, hz] = hipsPos;
-  const idle = clip('Idle', 4, 32, a => ({
-    'Hips.position': [hx + 0.008 * s(a), hy - 0.006 + 0.004 * s(2 * a), hz],
-    Hips: [0, 0.03 * s(a), 0.025 * s(a)],
-    Spine: [0.03 * s(2 * a), 0, -0.03 * s(a)], Chest: [0.03 + 0.03 * s(2 * a), 0, -0.02 * s(a)],
-    Neck: [0.04 * s(2 * a + 0.5), 0, 0.05 * s(a + 1)], Head: [0.05 * s(2 * a + 1), 0.1 * s(a * 0.5 + 1) , 0.12 * s(a + 0.3)],
-    LeftArm: [-0.06 * s(a), 0, 0.04 * s(a + 1)], RightArm: [0.06 * s(a + 0.6), 0, -0.04 * s(a)],
-    LeftForeArm: [-0.08 - 0.06 * s(a + 0.4), 0, 0], RightForeArm: [-0.08 - 0.06 * s(a + 1), 0, 0],
-    LeftHand: [0.1 * s(a + 1.4), 0, 0], RightHand: [0.1 * s(a + 2), 0, 0],
-    LeftUpLeg: [0, 0, -0.025 * s(a)], RightUpLeg: [0, 0, -0.025 * s(a)],
-    LeftLeg: [0, 0, 0], RightLeg: [0, 0, 0], LeftFoot: [0, 0, 0.025 * s(a)], RightFoot: [0, 0, 0.025 * s(a)],
-  }));
-  // shambling walk: the right leg drags, the arms reach forward
-  const walk = clip('Walk', 2.4, 48, a => {
-    const l = s(a), r = s(a + Math.PI);
-    return {
-      'Hips.position': [hx + 0.025 * s(a), hy - 0.01 + 0.012 * Math.abs(c(a)), hz],
-      Hips: [0, 0.1 * s(a), 0.05 * s(a)],
-      Spine: [0.05, -0.06 * s(a), -0.04 * s(a)], Chest: [0.04, -0.06 * s(a), -0.03 * s(a)],
-      Neck: [0.03, 0, 0.05 * s(a)], Head: [-0.05, 0, 0.15 + 0.08 * s(a + 0.5)],
-      LeftArm: [-0.75 + 0.12 * r, 0, 0.05], RightArm: [-0.6 + 0.12 * l, 0, -0.05],
-      LeftForeArm: [0.25 - 0.1 * s(a + 1), 0, 0], RightForeArm: [0.2 - 0.1 * s(a), 0, 0],
-      LeftHand: [0.25, 0, 0], RightHand: [0.3, 0, 0],
-      LeftUpLeg: [-0.45 * l, 0, 0], RightUpLeg: [-0.22 * r, 0, 0],
-      LeftLeg: [0.45 * Math.max(0, c(a + 0.4)) - 0.05, 0, 0], RightLeg: [0.15 * Math.max(0, c(a + Math.PI + 0.4)), 0, 0],
-      LeftFoot: [-0.12 * Math.max(0, -l), 0, 0], RightFoot: [0.1, 0, 0],
-    };
-  });
-  return [idle, walk];
-}
-
 export async function buildGLB(url) {
   const { geo, material } = await loadNormalised(url);
   const sk = buildRig(geo);
@@ -165,7 +123,10 @@ export async function buildGLB(url) {
   material.name = 'Zombie_Mat';
   const mesh = new THREE.SkinnedMesh(geo, material); mesh.name = 'Zombie_Mesh';
   root.add(mesh); mesh.bind(new THREE.Skeleton(sk.list), new THREE.Matrix4());
-  const clips = makeClips(JOINTS.Hips[1]);
+  const clips = makeClips(THREE, JOINTS.Hips[1]);
   const buf = await new GLTFExporter().parseAsync(root, { binary: true, animations: clips });
-  return { buf, root, mesh, clips };
+  // motions only: the bare skeleton (no mesh) with every clip, for retargeting / sharing
+  const skelOnly = new THREE.Group(); skelOnly.name = 'Zombie_Skeleton'; skelOnly.add(sk.root.clone(true));
+  const motionsBuf = await new GLTFExporter().parseAsync(skelOnly, { binary: true, animations: clips });
+  return { buf, motionsBuf, root, mesh, clips };
 }
