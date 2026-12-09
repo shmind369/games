@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Mansion 3D</title>
+<style>
+  :root { --bg: #f4efe6; --panel: #2c2620; --ink: #f6efe2; --sub: #bfb3a0; --acc: #c9a35c; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--panel); color: var(--ink); font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  body { display: flex; flex-direction: column; height: 100dvh; }
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid #4a4036; }
+  header h1 { margin: 0; font-size: 16px; letter-spacing: .12em; font-weight: 700; }
+  header h1 span { color: var(--acc); }
+  header a { margin-left: auto; color: var(--sub); font-size: 13px; text-decoration: none; }
+  #view { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+  #view canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .lbl { position: absolute; left: 0; top: 0; padding: 3px 8px; border-radius: 6px; background: rgba(44,38,32,.78); color: #fff; font-size: 12px; font-weight: 600;
+    text-align: center; white-space: nowrap; line-height: 1.25; border: 1px solid rgba(201,163,92,.6); }
+  .lbl small { display: block; font-weight: 400; font-size: 10px; color: #e6d6b8; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid #4a4036; }
+  .grp { display: flex; gap: 6px; flex-wrap: wrap; }
+  button { appearance: none; border: 1px solid #5a4e42; background: #3a332b; color: var(--ink); font: inherit; font-size: 14px; padding: 9px 14px; border-radius: 10px; cursor: pointer; }
+  button.on { background: var(--acc); border-color: var(--acc); color: #2c2014; font-weight: 700; }
+  #nightToggle { margin-left: auto; }
+  #hint { position: absolute; left: 12px; top: 10px; font-size: 12px; color: #fff; background: rgba(0,0,0,.35); padding: 4px 9px; border-radius: 7px; pointer-events: none; }
+  .walk-only { display: none; }
+  body.walking .walk-only { display: block; }
+  body.walking .orbit-only { display: none; }
+  #joy { position: absolute; left: 22px; bottom: 22px; width: 120px; height: 120px; border-radius: 50%; background: rgba(255,255,255,.18); border: 2px solid rgba(255,255,255,.5); touch-action: none; }
+  #joy i { position: absolute; left: 35px; top: 35px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,255,255,.75); }
+</style>
+</head>
+<body>
+<header><h1>MANSION <span>3D</span></h1><a href="../../">← 一覧へ</a></header>
+<div id="view">
+  <div id="labels"></div>
+  <div id="hint" class="orbit-only">ドラッグで回転・ピンチ/ホイールで拡大・2本指で移動</div>
+  <div id="hint2" class="walk-only" style="position:absolute;left:12px;top:10px;font-size:12px;color:#fff;background:rgba(0,0,0,.35);padding:4px 9px;border-radius:7px;pointer-events:none">左のスティックで移動・画面ドラッグで見回す(PC: WASD/矢印キー)</div>
+  <div id="joy" class="walk-only"><i></i></div>
+</div>
+<div class="bar">
+  <div class="grp" id="modes">
+    <button data-m="all" class="on">全体</button><button data-m="f1">1階</button><button data-m="f2">2階</button><button data-m="walk">ウォークスルー</button>
+  </div>
+  <button id="nightToggle" class="on">夜</button><button id="lblToggle" class="on">部屋名</button>
+</div>
+<script type="importmap">{ "imports": { "three": "../car-dent/vendor/three.module.min.js" } }</script>
+<script type="module" src="main.js"></script>
+</body>
+</html>
