@@ -1,80 +1,143 @@
 {
+  "generated": "2026-12-01",
   "title": "FIGHTER GENERATOR",
   "rig": "rig.json",
   "tabs": [
-    "STYLE",
-    "FACE",
-    "HAIR",
+    "PARTS",
     "BODY",
-    "GEAR",
-    "COLOR"
-  ],
-  "styles": [
-    {
-      "id": "karate",
-      "label": "空手家"
-    },
-    {
-      "id": "boxing",
-      "label": "ボクサー"
-    },
-    {
-      "id": "kungfu",
-      "label": "中国拳法"
-    }
+    "COLOR",
+    "STYLE"
   ],
   "categories": [
     {
-      "id": "body",
-      "label": "体格",
-      "tab": "BODY",
-      "dir": "body",
-      "mesh": "Body_Mesh"
-    },
-    {
       "id": "head",
-      "label": "頭部",
-      "tab": "FACE",
+      "label": "頭部・顔",
       "dir": "heads",
-      "mesh": "Head_Mesh"
+      "group": "顔"
     },
     {
       "id": "eyes",
       "label": "目",
-      "tab": "FACE",
       "dir": "eyes",
-      "mesh": "Eye_Mesh"
+      "group": "顔"
     },
     {
       "id": "brows",
       "label": "眉",
-      "tab": "FACE",
       "dir": "brows",
-      "mesh": "Brow_Mesh"
+      "group": "顔"
     },
     {
       "id": "hair",
       "label": "髪型",
-      "tab": "HAIR",
       "dir": "hair",
-      "mesh": "Hair_Mesh",
-      "optional": true,
-      "noneName": "スキンヘッド"
+      "group": "顔"
     },
     {
-      "id": "clothes",
-      "label": "道着・装備",
-      "tab": "GEAR",
-      "dir": "clothes",
-      "mesh": "Clothing_Mesh"
+      "id": "torso",
+      "label": "胴体",
+      "dir": "torso",
+      "group": "体"
     },
     {
-      "id": "accessory",
-      "label": "小物",
-      "tab": "GEAR",
-      "dir": "accessories",
-      "mesh": "Accessories",
-      "optional": true
+      "id": "arm",
+      "label": "腕",
+      "dir": "arms",
+      "group": "体"
+    },
+    {
+      "id": "leg",
+      "label": "脚",
+      "dir": "legs",
+      "group": "体"
+    },
+    {
+      "id": "hand",
+      "label": "手",
+      "dir": "hands",
+      "group": "体"
+    },
+    {
+      "id": "outfit",
+      "label": "衣装",
+      "dir": "outfits",
+      "group": "衣装"
+    }
+  ],
+  "params": [
+    {
+      "id": "height",
+      "label": "身長"
+    },
+    {
+      "id": "shoulder",
+      "label": "肩幅"
+    },
+    {
+      "id": "chest",
+      "label": "胴体の厚み"
+    },
+    {
+      "id": "arm",
+      "label": "腕の太さ"
+    },
+    {
+      "id": "leg",
+      "label": "脚の長さ"
+    },
+    {
+      "id": "muscle",
+      "label": "筋肉量"
+    },
+    {
+      "id": "mass",
+      "label": "体重"
+    }
+  ],
+  "bodyTypes": [
+    {
+      "id": "standard",
+      "name": "標準型",
+      "values": {}
+    },
+    {
+      "id": "light",
+      "name": "軽量型",
+      "values": {
+        "height": 0.1,
+        "shoulder": -0.5,
+        "chest": -0.6,
+        "arm": -0.6,
+        "leg": 0.35,
+        "muscle": -0.3,
+        "mass": -0.7
+      }
+    },
+    {
+      "id": "heavy",
+      "name": "重量型",
+      "values": {
+        "height": 0.3,
+        "shoulder": 0.5,
+        "chest": 0.7,
+        "arm": 0.4,
+        "leg": -0.3,
+        "muscle": 0.1,
+        "mass": 1
+      }
+    },
+    {
+      "id": "muscular",
+      "name": "筋肉質型",
+      "values": {
+        "height": 0.15,
+        "shoulder": 0.8,
+        "chest": 0.5,
+        "arm": 0.7,
+        "leg": 0.1,
+        "muscle": 1,
+        "mass": -0.1
+      }
     }
   ],
   "colors": {
@@ -84,10 +147,9 @@
         "Skin"
       ],
       "options": [
-        "#F3CFAE",
-        "#E8B995",
-        "#C98E66",
-        "#8D5A3B"
+        "#F1C8A4",
+        "#D9A07A",
+        "#8E5A3C"
       ]
     },
     "hairColor": {
@@ -96,11 +158,10 @@
         "Hair"
       ],
       "options": [
-        "#1E1A18",
-        "#3A2A20",
-        "#6B4A32",
-        "#C9A86A",
-        "#A8A6A2"
+        "#1E1A1A",
+        "#5A3A26",
+        "#D8B460",
+        "#B0362E"
       ]
     },
     "eyeColor": {
@@ -110,178 +171,93 @@
       ],
       "options": [
         "#3A2A20",
-        "#2E5A8C",
-        "#4A4A4A"
+        "#2F5E8C",
+        "#3E7A4A",
+        "#8A2B2B"
       ]
     },
     "mainColor": {
-      "label": "道着・服の色",
+      "label": "衣装メイン",
       "materials": [
         "Cloth_Main"
       ],
       "options": [
-        "#F4F4F0",
-        "#1F2226",
-        "#2D4E8A",
-        "#B5302A",
-        "#D8A93A"
-      ],
-      "styleOptions": {
-        "karate": [
-          "#F4F4F0",
-          "#F4F4F0",
-          "#F4F4F0",
-          "#1F2226",
-          "#2D4E8A"
-        ],
-        "boxing": [
-          "#B5302A",
-          "#2D4E8A",
-          "#1F2226",
-          "#D8A93A",
-          "#F4F4F0",
-          "#3E7A4A"
-        ],
-        "kungfu": [
-          "#1F2226",
-          "#B5302A",
-          "#F4F4F0",
-          "#2D4E8A",
-          "#C79A3B"
-        ]
-      }
+        "#F2F2EE",
+        "#1F3F8C",
+        "#B5262A",
+        "#1E1E24",
+        "#E0A21E",
+        "#2E7D4F"
+      ]
     },
     "subColor": {
-      "label": "ズボン・靴の色",
+      "label": "衣装サブ",
       "materials": [
         "Cloth_Sub"
       ],
       "options": [
-        "#1F2226",
-        "#F4F4F0",
-        "#B5302A"
-      ],
-      "styleOptions": {
-        "boxing": [
-          "#F4F4F0",
-          "#1F2226",
-          "#B5302A"
-        ],
-        "kungfu": [
-          "#1F2226",
-          "#1F2226",
-          "#F4F4F0",
-          "#3A3F52"
-        ]
-      }
-    },
-    "beltColor": {
-      "label": "帯・ベルト",
-      "materials": [
-        "Belt"
-      ],
-      "options": [
-        "#1A1A1A",
-        "#6B4226",
-        "#B5302A",
-        "#F4F4F0",
-        "#D8A93A"
-      ],
-      "styleOptions": {
-        "karate": [
-          "#1A1A1A",
-          "#1A1A1A",
-          "#6B4226",
-          "#2D4E8A",
-          "#D8A93A",
-          "#3E7A4A"
-        ],
-        "boxing": [
-          "#F4F4F0",
-          "#1F2226",
-          "#D8A93A"
-        ],
-        "kungfu": [
-          "#B5302A",
-          "#1F2226",
-          "#F4F4F0",
-          "#D8A93A"
-        ]
-      }
-    },
-    "gloveColor": {
-      "label": "グローブ",
-      "materials": [
-        "Glove"
-      ],
-      "options": [
-        "#C0281F",
-        "#1F3F8F",
-        "#1A1A1A",
-        "#F4F4F0"
+        "#1E1E24",
+        "#F2F2EE",
+        "#C8962E",
+        "#8C1F2A",
+        "#2C5AA0",
+        "#5E5E66"
       ]
     },
-    "trimColor": {
-      "label": "ライン・飾り",
+    "gearColor": {
+      "label": "シューズ・小物",
       "materials": [
-        "Trim"
+        "Leather"
       ],
       "options": [
+        "#7A1F24",
+        "#1E1E24",
         "#F2F2EE",
-        "#D8A93A",
-        "#1A1A1A",
-        "#B5302A"
-      ]
-    },
-    "bandColor": {
-      "label": "鉢巻",
-      "materials": [
-        "Headband"
-      ],
-      "options": [
-        "#F2F2EE",
-        "#C0281F",
-        "#1A1A1A"
+        "#2C5AA0",
+        "#6B4A32",
+        "#E0A21E"
       ]
     }
   },
+  "styles": [
+    {
+      "id": "boxing",
+      "name": "ボクシング"
+    },
+    {
+      "id": "karate",
+      "name": "空手"
+    },
+    {
+      "id": "kickboxing",
+      "name": "キックボクシング"
+    },
+    {
+      "id": "judo",
+      "name": "柔道"
+    },
+    {
+      "id": "wrestling",
+      "name": "プロレス"
+    },
+    {
+      "id": "sumo",
+      "name": "相撲"
+    },
+    {
+      "id": "kungfu",
+      "name": "中国拳法"
+    },
+    {
+      "id": "original",
+      "name": "独自流派"
+    }
+  ],
   "parts": {
-    "body": [
-      {
-        "id": "body_01",
-        "name": "標準",
-        "file": "body/body_01.glb",
-        "fit": {}
-      },
-      {
-        "id": "body_02",
-        "name": "細マッチョ",
-        "file": "body/body_02.glb",
-        "fit": {
-          "Muscle": 0.5
-        }
-      },
-      {
-        "id": "body_03",
-        "name": "筋肉質",
-        "file": "body/body_03.glb",
-        "fit": {
-          "Muscle": 1
-        }
-      },
-      {
-        "id": "body_04",
-        "name": "重量級",
-        "file": "body/body_04.glb",
-        "fit": {
-          "Heavy": 1
-        }
-      }
-    ],
     "head": [
       {
         "id": "head_01",
-        "name": "角あご",
+        "name": "角ばった顔",
         "file": "heads/head_01.glb"
       },
       {
@@ -291,197 +267,294 @@
       },
       {
         "id": "head_03",
-        "name": "シャープ顔",
+        "name": "丸顔",
         "file": "heads/head_03.glb"
-      },
-      {
-        "id": "head_04",
-        "name": "まる顔",
-        "file": "heads/head_04.glb"
       }
     ],
     "eyes": [
       {
         "id": "eyes_01",
-        "name": "きりっと",
+        "name": "するどい目",
         "file": "eyes/eyes_01.glb"
       },
       {
         "id": "eyes_02",
-        "name": "ジト目",
+        "name": "まるい目",
         "file": "eyes/eyes_02.glb"
       },
       {
         "id": "eyes_03",
-        "name": "たれ目",
+        "name": "にらみ目",
         "file": "eyes/eyes_03.glb"
-      },
-      {
-        "id": "eyes_04",
-        "name": "絵・怒り目",
-        "file": "eyes/eyes_04.glb",
-        "weight": 1.5
-      },
-      {
-        "id": "eyes_05",
-        "name": "絵・つり目",
-        "file": "eyes/eyes_05.glb",
-        "weight": 1.5
       }
     ],
     "brows": [
       {
         "id": "brows_01",
-        "name": "きりっと眉",
+        "name": "つり眉",
         "file": "brows/brows_01.glb"
       },
       {
         "id": "brows_02",
-        "name": "太眉",
+        "name": "まっすぐ眉",
         "file": "brows/brows_02.glb"
       },
       {
         "id": "brows_03",
-        "name": "ちょん眉",
-        "file": "brows/brows_03.glb"
-      },
-      {
-        "id": "brows_04",
         "name": "細眉",
-        "file": "brows/brows_04.glb"
+        "file": "brows/brows_03.glb"
       }
     ],
     "hair": [
       {
-        "id": "none",
-        "name": "スキンヘッド",
-        "file": null
-      },
-      {
         "id": "hair_01",
-        "name": "坊主",
+        "name": "ツンツン",
         "file": "hair/hair_01.glb"
       },
       {
         "id": "hair_02",
-        "name": "短髪",
+        "name": "坊主",
         "file": "hair/hair_02.glb"
       },
       {
         "id": "hair_03",
-        "name": "ツンツン",
+        "name": "結い髪",
         "file": "hair/hair_03.glb"
       },
       {
         "id": "hair_04",
-        "name": "オールバック",
+        "name": "モヒカン",
         "file": "hair/hair_04.glb"
+      }
+    ],
+    "torso": [
+      {
+        "id": "torso_01",
+        "name": "標準胴",
+        "file": "torso/torso_01.glb",
+        "fit": {},
+        "morphs": [
+          "height",
+          "shoulder",
+          "chest",
+          "arm",
+          "leg",
+          "muscle",
+          "mass"
+        ]
       },
       {
-        "id": "hair_05",
-        "name": "モヒカン",
-        "file": "hair/hair_05.glb",
+        "id": "torso_02",
+        "name": "逆三角",
+        "file": "torso/torso_02.glb",
+        "fit": {
+          "Torso_V": 1
+        },
+        "morphs": [
+          "height",
+          "shoulder",
+          "chest",
+          "arm",
+          "leg",
+          "muscle",
+          "mass"
+        ]
+      },
+      {
+        "id": "torso_03",
+        "name": "ずんどう",
+        "file": "torso/torso_03.glb",
+        "fit": {
+          "Torso_Stocky": 1
+        },
+        "morphs": [
+          "height",
+          "shoulder",
+          "chest",
+          "arm",
+          "leg",
+          "muscle",
+          "mass"
+        ]
+      }
+    ],
+    "arm": [
+      {
+        "id": "arm_01",
+        "name": "標準の腕",
+        "file": "arms/arm_01.glb",
+        "morphs": [
+          "height",
+          "shoulder",
+          "chest",
+          "arm",
+          "muscle",
+          "mass"
+        ]
+      },
+      {
+        "id": "arm_02",
+        "name": "剛腕",
+        "file": "arms/arm_02.glb",
+        "morphs": [
+          "height",
+          "shoulder",
+          "chest",
+          "arm",
+          "muscle",
+          "mass"
+        ]
+      },
+      {
+        "id": "arm_03",
+        "name": "細腕",
+        "file": "arms/arm_03.glb",
+        "morphs": [
+          "height",
+          "shoulder",
+          "chest",
+          "arm",
+          "muscle",
+          "mass"
+        ]
+      }
+    ],
+    "leg": [
+      {
+        "id": "leg_01",
+        "name": "標準の脚",
+        "file": "legs/leg_01.glb",
+        "morphs": [
+          "height",
+          "leg",
+          "muscle",
+          "mass"
+        ]
+      },
+      {
+        "id": "leg_02",
+        "name": "太もも",
+        "file": "legs/leg_02.glb",
+        "morphs": [
+          "height",
+          "leg",
+          "muscle",
+          "mass"
+        ]
+      },
+      {
+        "id": "leg_03",
+        "name": "すらり脚",
+        "file": "legs/leg_03.glb",
+        "morphs": [
+          "height",
+          "leg",
+          "muscle",
+          "mass"
+        ]
+      }
+    ],
+    "hand": [
+      {
+        "id": "hand_01",
+        "name": "拳",
+        "file": "hands/hand_01.glb",
+        "morphs": [
+          "height",
+          "muscle",
+          "mass"
+        ]
+      },
+      {
+        "id": "hand_02",
+        "name": "開手",
+        "file": "hands/hand_02.glb",
+        "morphs": [
+          "height",
+          "muscle",
+          "mass"
+        ]
+      }
+    ],
+    "outfit": [
+      {
+        "id": "outfit_01",
+        "name": "道着",
+        "file": "outfits/outfit_01.glb",
+        "styles": [
+          "karate",
+          "judo"
+        ],
+        "morphs": [
+          "height",
+          "shoulder",
+          "chest",
+          "arm",
+          "leg",
+          "muscle",
+          "mass",
+          "Torso_V",
+          "Torso_Stocky"
+        ]
+      },
+      {
+        "id": "outfit_02",
+        "name": "トランクス",
+        "file": "outfits/outfit_02.glb",
         "styles": [
           "boxing",
-          "karate"
+          "kickboxing",
+          "wrestling"
+        ],
+        "morphs": [
+          "height",
+          "chest",
+          "leg",
+          "muscle",
+          "mass",
+          "Torso_V",
+          "Torso_Stocky"
         ]
       },
       {
-        "id": "hair_06",
-        "name": "辮髪",
-        "file": "hair/hair_06.glb",
-        "weight": 2,
+        "id": "outfit_03",
+        "name": "カンフー服",
+        "file": "outfits/outfit_03.glb",
         "styles": [
           "kungfu"
+        ],
+        "morphs": [
+          "height",
+          "shoulder",
+          "chest",
+          "arm",
+          "leg",
+          "muscle",
+          "mass",
+          "Torso_V",
+          "Torso_Stocky"
         ]
-      }
-    ],
-    "clothes": [
+      },
       {
-        "id": "gear_01",
-        "name": "空手着",
-        "file": "clothes/gear_01.glb",
-        "weight": 2,
+        "id": "outfit_04",
+        "name": "ストリート",
+        "file": "outfits/outfit_04.glb",
         "styles": [
-          "karate"
+          "original",
+          "kickboxing",
+          "wrestling"
+        ],
+        "morphs": [
+          "height",
+          "shoulder",
+          "chest",
+          "arm",
+          "leg",
+          "muscle",
+          "mass",
+          "Torso_V",
+          "Torso_Stocky"
         ]
-      },
-      {
-        "id": "gear_02",
-        "name": "空手着・半袖",
-        "file": "clothes/gear_02.glb",
-        "styles": [
-          "karate"
-        ]
-      },
-      {
-        "id": "gear_03",
-        "name": "トランクス",
-        "file": "clothes/gear_03.glb",
-        "weight": 2,
-        "styles": [
-          "boxing"
-        ]
-      },
-      {
-        "id": "gear_04",
-        "name": "ロングトランクス",
-        "file": "clothes/gear_04.glb",
-        "styles": [
-          "boxing"
-        ]
-      },
-      {
-        "id": "gear_05",
-        "name": "功夫服",
-        "file": "clothes/gear_05.glb",
-        "weight": 2,
-        "styles": [
-          "kungfu"
-        ]
-      },
-      {
-        "id": "gear_06",
-        "name": "功夫服・袖なし",
-        "file": "clothes/gear_06.glb",
-        "styles": [
-          "kungfu"
-        ]
-      }
-    ],
-    "accessory": [
-      {
-        "id": "none",
-        "name": "なし",
-        "file": null
-      },
-      {
-        "id": "acc_01",
-        "name": "鉢巻",
-        "file": "accessories/acc_01.glb",
-        "styles": [
-          "karate",
-          "kungfu"
-        ]
-      },
-      {
-        "id": "acc_02",
-        "name": "バンテージ",
-        "file": "accessories/acc_02.glb",
-        "styles": [
-          "karate",
-          "kungfu"
-        ]
-      },
-      {
-        "id": "acc_03",
-        "name": "あごひげ",
-        "file": "accessories/acc_03.glb"
-      },
-      {
-        "id": "acc_04",
-        "name": "口ひげ",
-        "file": "accessories/acc_04.glb"
       }
     ]
   }
