@@ -19,7 +19,7 @@ const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 400);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.49; controls.minDistance = 4; controls.maxDistance = 90;
 
-scene.add(new THREE.HemisphereLight(0xeef4ff, 0x6a6050, 1.6));
+const hemi = new THREE.HemisphereLight(0xeef4ff, 0x6a6050, 1.6); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff2dc, 2.4);
 sun.position.set(-22, 34, 26); sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -400,7 +400,17 @@ function buildFurniture() {
   for (const [x, y, z, i, d] of [[0, 5.2, 0.8, 18, 14], [FLOORS[0].P(1140, 622)[0], 2.6, FLOORS[0].P(1140, 622)[1], 6, 9]]) {
     const l = new THREE.PointLight(0xffd9a0, i, d, 1.6); l.position.set(x, y, z); scene.add(l);
   }
+  // night: a warm ceiling light in every main room (grouped per floor, so hidden floors cost nothing)
+  for (const r of ROOMS) {
+    if (r.kind !== 'in' || !r.name || ['CL', 'トイレ', '納戸', 'パントリー'].includes(r.name) || r.id === 'hall') continue;
+    const F = FLOORS[r.f - 1], [a, b, c, d] = r.rects[0], [x0, z0] = F.P(a, b), [x1, z1] = F.P(c, d);
+    const size = Math.max(x1 - x0, z1 - z0), l = new THREE.PointLight(0xffd29a, 4 + size * 1.2, size * 1.4 + 3, 1.4);
+    l.position.set((x0 + x1) / 2, F.base + F.height - 0.5, (z0 + z1) / 2);
+    nightLights[r.f].add(l);
+  }
 }
+const nightLights = { 1: new THREE.Group(), 2: new THREE.Group(), site: new THREE.Group() };
+for (const k in nightLights) scene.add(nightLights[k]);
 
 /* ============================== garden, plinth, steps, fountain ============================== */
 function buildSite() {
@@ -423,6 +433,15 @@ function buildSite() {
   for (const s of [-1, 1]) { box(g, 'greenDark', s * 4.6, -0.45, ez1 + 1.5, s * 9, 0.4, ez1 + 2.4); box(g, 'greenDark', s * 4.6, -0.45, ez1 + 7, s * 4.0, 0.35, fz + 4); }
   const tree = (x, z, h) => { cyl(g, 'woodFDark', x, -0.45 + h * 0.3, z, 0.18, 0.25, h * 0.6, 8); sph(g, 'green', x, -0.45 + h * 0.72, z, h * 0.28); sph(g, 'greenDark', x + h * 0.1, -0.45 + h * 0.9, z - h * 0.05, h * 0.2); };
   for (const [x, z, h] of [[-19, 8, 6], [-21, 0, 7], [-19, -9, 6.5], [-8, -12, 7], [6, -12, 6], [16, -12, 7.5], [24, -6, 6.5], [24, 4, 6], [21, 11, 7], [-13, 14, 5], [13, 15, 5.5]]) tree(x, z, h);
+  // lamp posts along the forecourt and the drive (lit at night)
+  const post = (x, z, light) => {
+    cyl(g, 'iron', x, 0.95, z, 0.05, 0.08, 2.8, 8); box(g, 'iron', x - 0.15, -0.45, z - 0.15, x + 0.15, -0.2, z + 0.15);
+    cyl(g, 'iron', x, 2.42, z, 0.17, 0.12, 0.06, 8); sph(g, 'lamp', x, 2.62, z, 0.16, 1.3); cyl(g, 'iron', x, 2.84, z, 0.04, 0.2, 0.1, 8);
+    if (light) { const l = new THREE.PointLight(0xffcf8a, 7, 13, 1.5); l.position.set(x, 2.5, z); nightLights.site.add(l); }
+  };
+  for (const s of [-1, 1]) { post(s * 9.4, ez1 + 1.9, true); post(s * 4.4, ez1 + 6.6, false); post(s * 4.4, fz + 4.5, s > 0); }
+  { const l = new THREE.PointLight(0xffd9a0, 6, 8, 1.6); l.position.set((ex0 + ex1) / 2, 2.9, ez1 + 0.6); nightLights.site.add(l); }   // porch light
+  { const l = new THREE.PointLight(0x9fd0ff, 4, 7, 1.6); l.position.set(0.6, 1.2, fz); nightLights.site.add(l); }   // fountain
   // plinth under the 1F and terrace steps down to the garden
   for (const [x0, z0, x1, z1] of rects((i, j) => cell(1, i, j) !== 0)) box(g, 'cornice', x0 - 0.06, -0.45, z0 - 0.06, x1 + 0.06, -0.02, z1 + 0.06);
   const [tx0, tz0] = FLOORS[0].P(1140, 468), [tx1] = FLOORS[0].P(1500, 468);
@@ -455,12 +474,39 @@ function setMode(mode) {
   document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.m === mode));
   document.body.classList.toggle('walking', mode === 'walk');
   if (mode === 'walk') startWalk(); else { controls.enabled = true; if (walk.active) stopWalk(); frame(mode); }
+  if (ui.night != null) updateNightLights();
 }
 function frame(mode) {
   const t = { all: [2, 2, 0.5], f1: [2, 0, 0.5], f2: [2, 3.8, 0] }[mode], pos = { all: [-16, 22, 36], f1: [2, 30, 22], f2: [2, 33, 20] }[mode];
   controls.target.set(...t); camera.position.set(...pos); controls.update();
 }
 document.getElementById('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setMode(b.dataset.m); });
+/* ============================== night / day ============================== */
+const stars = (() => {
+  const n = 900, pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, e = Math.asin(Math.random() * 0.95 + 0.05), r = 180; pos[i * 3] = Math.cos(a) * Math.cos(e) * r; pos[i * 3 + 1] = Math.sin(e) * r; pos[i * 3 + 2] = Math.sin(a) * Math.cos(e) * r; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const p = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 1.6, sizeAttenuation: false, fog: false })); scene.add(p); return p;
+})();
+const moon = new THREE.Mesh(new THREE.SphereGeometry(4, 20, 14), new THREE.MeshBasicMaterial({ color: 0xf3f0dc, fog: false }));
+moon.position.set(-70, 90, -110); scene.add(moon);
+function setNight(on) {
+  ui.night = on;
+  const sky = on ? 0x0a1022 : 0xbcd3e6;
+  scene.background.setHex(sky); scene.fog.color.setHex(sky); scene.fog.near = on ? 50 : 70; scene.fog.far = on ? 130 : 160;
+  hemi.color.setHex(on ? 0x5a6a9a : 0xeef4ff); hemi.groundColor.setHex(on ? 0x15120e : 0x6a6050); hemi.intensity = on ? 0.35 : 1.6;
+  sun.color.setHex(on ? 0x9fb4e8 : 0xfff2dc); sun.intensity = on ? 0.45 : 2.4; sun.position.set(on ? -30 : -22, on ? 38 : 34, on ? -20 : 26);
+  M.glass.emissive.setHex(on ? 0xffb35c : 0x000000); M.glass.emissiveIntensity = on ? 0.45 : 0; M.glass.opacity = on ? 0.55 : 0.38;
+  M.lamp.emissiveIntensity = on ? 2.2 : 1.2; M.water.emissive.setHex(on ? 0x0c2a40 : 0x000000);
+  stars.visible = moon.visible = on;
+  updateNightLights();
+  const b = document.getElementById('nightToggle'); b.textContent = on ? '夜' : '昼'; b.classList.toggle('on', on);
+}
+function updateNightLights() {
+  const fl = { all: [1, 2], f1: [1], f2: [1, 2], walk: [1, 2] }[ui.mode] || [1, 2];
+  nightLights[1].visible = ui.night && fl.includes(1); nightLights[2].visible = ui.night && fl.includes(2); nightLights.site.visible = ui.night;
+}
+document.getElementById('nightToggle').addEventListener('click', () => setNight(!ui.night));
 document.getElementById('lblToggle').addEventListener('click', e => { ui.labels = !ui.labels; e.target.classList.toggle('on', ui.labels); });
 
 /* ============================== walk-through ============================== */
@@ -543,6 +589,7 @@ const view = document.getElementById('view');
 function resize() { const w = view.clientWidth, h = view.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 setMode('all');
+setNight(true);
 const v = new THREE.Vector3(), clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(0.05, clock.getDelta());
@@ -557,4 +604,4 @@ renderer.setAnimationLoop(() => {
     l.el.style.display = ''; l.el.style.transform = `translate(-50%,-50%) translate(${(v.x + 1) / 2 * w}px,${(1 - v.y) / 2 * h}px)`;
   }
 });
-window.mansion = { setMode, walk, camera, controls, groups, edges, grids, surfaces, onStair, stairPos, tryMove };
+window.mansion = { setMode, setNight, walk, camera, controls, groups, edges, grids, surfaces, onStair, stairPos, tryMove };
