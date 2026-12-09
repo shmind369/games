@@ -142,7 +142,7 @@ export async function createFighter({ scene, strike, cast, scale = 0.4, onHit })
       const sx = side === "R" ? 1 : -1; // R: 頭の+x側(キャラの左目)
       const tex = await new THREE.TextureLoader().loadAsync(`./assets/eyes/${name}_${side}.png`);
       tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-      const [pw, ph, ax = 0.5, ay = 0.5] = meta[side]; // ax,ay: 画像の中で黒目(目の中心)がある位置(0〜1、上が0)
+      const [pw0, ph0, ax = 0.5, ay = 0.5, sc = 1] = meta[side], pw = pw0 * sc, ph = ph0 * sc; // sc: 大きさの倍率 // ax,ay: 画像の中で黒目(目の中心)がある位置(0〜1、上が0)
       const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(pw * EYE_PX, ph * EYE_PX), mat);
       const n = new THREE.Vector3(EYE_N.x * sx, EYE_N.y, EYE_N.z).normalize();
