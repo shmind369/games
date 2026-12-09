@@ -1,49 +1,33 @@
 {
   "title": "FIGHTER GENERATOR",
   "rig": "rig.json",
-  "tabs": ["PARTS", "BODY", "COLOR", "STYLE"],
+  "tabs": ["STYLE", "FACE", "HAIR", "BODY", "GEAR", "COLOR"],
+  "styles": [
+    { "id": "karate", "label": "空手家" },
+    { "id": "boxing", "label": "ボクサー" },
+    { "id": "kungfu", "label": "中国拳法" }
+  ],
   "categories": [
-    { "id": "head",   "label": "頭部・顔", "dir": "heads",   "group": "顔" },
-    { "id": "eyes",   "label": "目",       "dir": "eyes",    "group": "顔" },
-    { "id": "brows",  "label": "眉",       "dir": "brows",   "group": "顔" },
-    { "id": "hair",   "label": "髪型",     "dir": "hair",    "group": "顔" },
-    { "id": "torso",  "label": "胴体",     "dir": "torso",   "group": "体" },
-    { "id": "arm",    "label": "腕",       "dir": "arms",    "group": "体" },
-    { "id": "leg",    "label": "脚",       "dir": "legs",    "group": "体" },
-    { "id": "hand",   "label": "手",       "dir": "hands",   "group": "体" },
-    { "id": "outfit", "label": "衣装",     "dir": "outfits", "group": "衣装" }
-  ],
-  "params": [
-    { "id": "height",   "label": "身長" },
-    { "id": "shoulder", "label": "肩幅" },
-    { "id": "chest",    "label": "胴体の厚み" },
-    { "id": "arm",      "label": "腕の太さ" },
-    { "id": "leg",      "label": "脚の長さ" },
-    { "id": "muscle",   "label": "筋肉量" },
-    { "id": "mass",     "label": "体重" }
-  ],
-  "bodyTypes": [
-    { "id": "standard", "name": "標準型",   "values": {} },
-    { "id": "light",    "name": "軽量型",   "values": { "height": 0.1, "shoulder": -0.5, "chest": -0.6, "arm": -0.6, "leg": 0.35, "muscle": -0.3, "mass": -0.7 } },
-    { "id": "heavy",    "name": "重量型",   "values": { "height": 0.3, "shoulder": 0.5, "chest": 0.7, "arm": 0.4, "leg": -0.3, "muscle": 0.1, "mass": 1 } },
-    { "id": "muscular", "name": "筋肉質型", "values": { "height": 0.15, "shoulder": 0.8, "chest": 0.5, "arm": 0.7, "leg": 0.1, "muscle": 1, "mass": -0.1 } }
+    { "id": "body", "label": "体格", "tab": "BODY", "dir": "body", "mesh": "Body_Mesh" },
+    { "id": "head", "label": "頭部", "tab": "FACE", "dir": "heads", "mesh": "Head_Mesh" },
+    { "id": "eyes", "label": "目", "tab": "FACE", "dir": "eyes", "mesh": "Eye_Mesh" },
+    { "id": "brows", "label": "眉", "tab": "FACE", "dir": "brows", "mesh": "Brow_Mesh" },
+    { "id": "hair", "label": "髪型", "tab": "HAIR", "dir": "hair", "mesh": "Hair_Mesh", "optional": true, "noneName": "スキンヘッド" },
+    { "id": "clothes", "label": "道着・装備", "tab": "GEAR", "dir": "clothes", "mesh": "Clothing_Mesh" },
+    { "id": "accessory", "label": "小物", "tab": "GEAR", "dir": "accessories", "mesh": "Accessories", "optional": true }
   ],
   "colors": {
-    "skinColor":  { "label": "肌色",       "materials": ["Skin"],       "options": ["#F1C8A4", "#D9A07A", "#8E5A3C"] },
-    "hairColor":  { "label": "髪色",       "materials": ["Hair"],       "options": ["#1E1A1A", "#5A3A26", "#D8B460", "#B0362E"] },
-    "eyeColor":   { "label": "瞳の色",     "materials": ["Iris"],       "options": ["#3A2A20", "#2F5E8C", "#3E7A4A", "#8A2B2B"] },
-    "mainColor":  { "label": "衣装メイン", "materials": ["Cloth_Main"], "options": ["#F2F2EE", "#1F3F8C", "#B5262A", "#1E1E24", "#E0A21E", "#2E7D4F"] },
-    "subColor":   { "label": "衣装サブ",   "materials": ["Cloth_Sub"],  "options": ["#1E1E24", "#F2F2EE", "#C8962E", "#8C1F2A", "#2C5AA0", "#5E5E66"] },
-    "gearColor":  { "label": "シューズ・小物", "materials": ["Leather"], "options": ["#7A1F24", "#1E1E24", "#F2F2EE", "#2C5AA0", "#6B4A32", "#E0A21E"] }
-  },
-  "styles": [
-    { "id": "boxing",     "name": "ボクシング" },
-    { "id": "karate",     "name": "空手" },
-    { "id": "kickboxing", "name": "キックボクシング" },
-    { "id": "judo",       "name": "柔道" },
-    { "id": "wrestling",  "name": "プロレス" },
-    { "id": "sumo",       "name": "相撲" },
-    { "id": "kungfu",     "name": "中国拳法" },
-    { "id": "original",   "name": "独自流派" }
-  ]
+    "skinColor": { "label": "肌色", "materials": ["Skin"], "options": ["#F3CFAE", "#E8B995", "#C98E66", "#8D5A3B"] },
+    "hairColor": { "label": "髪色", "materials": ["Hair"], "options": ["#1E1A18", "#3A2A20", "#6B4A32", "#C9A86A", "#A8A6A2"] },
+    "eyeColor": { "label": "瞳の色", "materials": ["Iris"], "options": ["#3A2A20", "#2E5A8C", "#4A4A4A"] },
+    "mainColor": { "label": "道着・服の色", "materials": ["Cloth_Main"], "options": ["#F4F4F0", "#1F2226", "#2D4E8A", "#B5302A", "#D8A93A"],
+      "styleOptions": { "karate": ["#F4F4F0", "#F4F4F0", "#F4F4F0", "#1F2226", "#2D4E8A"], "boxing": ["#B5302A", "#2D4E8A", "#1F2226", "#D8A93A", "#F4F4F0", "#3E7A4A"], "kungfu": ["#1F2226", "#B5302A", "#F4F4F0", "#2D4E8A", "#C79A3B"] } },
+    "subColor": { "label": "ズボン・靴の色", "materials": ["Cloth_Sub"], "options": ["#1F2226", "#F4F4F0", "#B5302A"],
+      "styleOptions": { "boxing": ["#F4F4F0", "#1F2226", "#B5302A"], "kungfu": ["#1F2226", "#1F2226", "#F4F4F0", "#3A3F52"] } },
+    "beltColor": { "label": "帯・ベルト", "materials": ["Belt"], "options": ["#1A1A1A", "#6B4226", "#B5302A", "#F4F4F0", "#D8A93A"],
+      "styleOptions": { "karate": ["#1A1A1A", "#1A1A1A", "#6B4226", "#2D4E8A", "#D8A93A", "#3E7A4A"], "boxing": ["#F4F4F0", "#1F2226", "#D8A93A"], "kungfu": ["#B5302A", "#1F2226", "#F4F4F0", "#D8A93A"] } },
+    "gloveColor": { "label": "グローブ", "materials": ["Glove"], "options": ["#C0281F", "#1F3F8F", "#1A1A1A", "#F4F4F0"] },
+    "trimColor": { "label": "ライン・飾り", "materials": ["Trim"], "options": ["#F2F2EE", "#D8A93A", "#1A1A1A", "#B5302A"] },
+    "bandColor": { "label": "鉢巻", "materials": ["Headband"], "options": ["#F2F2EE", "#C0281F", "#1A1A1A"] }
+  }
 }

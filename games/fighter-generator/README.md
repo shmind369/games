@@ -1,54 +1,43 @@
 # FIGHTER GENERATOR (Prototype v0.1)
 
-顔・髪型・体格・腕・脚・手・衣装を組み合わせて、格闘ゲーム向けのオリジナル格闘家を作る3Dツール(Three.js製、スマホ縦画面対応)。
-素材はすべてこのリポジトリ内でプログラム生成したオリジナルです。
+格闘家(男性)をランダム生成するWebアプリ。[NPC GENERATOR](../npc-generator/) の仕組み(共通骨格にスキニングしたGLBパーツの組み合わせ、組み合わせルール付きランダム生成、JSON保存/再現、GLB出力)をそのまま使っている。構え(ポーズ)はまだない。
 
-## しくみ
+URL: https://shmind369.github.io/games/games/fighter-generator/
 
-- **共通リグ**: `assets/rig.json`。人型21ボーン(Hips / Spine / Chest / Neck / Head / 左右 Shoulder・UpperArm・LowerArm・Hand・UpperLeg・LowerLeg・Foot・Toes)。レストポーズはAポーズ。
-- **パーツ**: すべて共通リグにスキニングしたGLB。衣装も同じ骨格に追従し、頭部・髪・目は Head ボーンに接続。
-- **体格**: 7つのパラメータ(身長・肩幅・胴体の厚み・腕の太さ・脚の長さ・筋肉量・体重)を -1〜+1 で調整。
-  - ボーンのレスト位置を `rig.json` の `deltas`(パラメータごとの線形オフセット)で動かし、
-  - 各パーツには同名のモーフターゲットがあり、「ボーンの移動だけでは足りない形の変化」だけを持つ。
-  - バインド行列は標準体型のまま固定なので、どの体格でも関節位置とスキニングが一致し、同じモーション(構え・Tポーズ)がそのまま使える。
-- **胴体の種類**: 逆三角・ずんどうは衣装側の `Torso_V` / `Torso_Stocky` モーフで衣装の形も合わせる(パーツの `fit`)。
-- **体格タイプ**: 標準型・軽量型・重量型・筋肉質型は `config.json` のパラメータプリセット。
+## 流派
+
+| 流派 | 道着・装備 | 流派専用のパーツ |
+|---|---|---|
+| 空手家 | 空手着 / 空手着・半袖(帯の結び目と垂れ、裸足) | 鉢巻・バンテージ・モヒカン |
+| ボクサー | トランクス / ロングトランクス(ベルト・サイドライン・ハイカットシューズ・グローブ) | モヒカン |
+| 中国拳法 | 功夫服 / 功夫服・袖なし(立て襟・チャイナボタン・帯・裾を絞ったズボン・布靴) | 辮髪・鉢巻・バンテージ |
+
+- パーツの `styles` に流派を書くと、その流派のときだけ出る(書かないパーツはどの流派でも出る)。
+- 色(道着・帯・ズボンなど)は流派ごとの配色(`styleOptions`)からランダムに選ぶ。空手着は白が多め、帯は黒が多め。
+- 「STYLE」タブで流派を切り替えると、顔と体格はそのままで、装備などが流派に合うものに替わる。
+
+## 体格
+
+標準 / 細マッチョ / 筋肉質 / 重量級。NPC GENERATOR の体の式に `mu`(筋肉: 肩・胸が広く腕が太い)と `fat`(重量級のおなか)を追加して作っている(NPC側の結果は変わらない)。
+装備は `Muscle` と `Heavy` の2つのモーフを持ち、体格パーツの `fit`(細マッチョは Muscle 0.5)に合わせて体に沿う。
+
+## URLで使う
+
+- `index.html?style=karate` / `?style=boxing` / `?style=kungfu` … その流派だけをランダム生成
+- `index.html?seed=123` … 番号123の格闘家(`?seed=123&style=boxing` でボクサー版)
+- `index.html#{...JSON...}` … 保存したJSONそのもの(編集後の状態も再現)。「保存」ダイアログの「URLをコピー」で作れる。
 
 ## 構成
 
 ```
-index.html / app.js     アプリ本体(組み立て・体格・ポーズ・保存・GLB出力)
+index.html / app.js        アプリ本体(NPC GENERATORのエンジン + 流派)
 assets/
-  config.json           カテゴリ・体格パラメータ・体格タイプ・カラー・格闘スタイル(手で編集)
-  manifest.json         config + 素材一覧(自動生成)
-  rig.json              共通リグ + 体格パラメータのボーンオフセット(自動生成)
-  heads/ eyes/ brows/ hair/ torso/ arms/ legs/ hands/ outfits/   パーツGLB
+  config.json              流派・カテゴリ・タブ・カラースロット(手で編集)
+  manifest.json            config.json + パーツ一覧(自動生成)
+  rig.json, body/ heads/ eyes/ brows/ hair/ clothes/ accessories/
 tools/
-  part-lib.js           リグ・パーツの生成定義
-  build-assets.mjs      rig.json と GLB を生成して manifest を更新
-  update-manifest.mjs   assets/ を走査して manifest.json を再生成
+  fighter-lib.js           格闘家パーツの定義(../npc-generator/tools/part-lib.js の部品を使う)
+  build.html / build.mjs   GLBを生成して manifest を作る: node tools/build.mjs (Playwright + Chromium が必要)
 ```
 
-## パーツを追加する
-
-`assets/rig.json` と同じボーン名・Aポーズでスキニングしたモデルを、該当フォルダにGLBとして置いて `node tools/update-manifest.mjs`。
-体格に追従させるには、パラメータ名(`height` など)のモーフターゲットを持たせます(無くても骨格には追従します)。
-ノード extras の `fighterPart` に `{id, name, fit, styles}` を入れると、表示名やスタイルの相性が反映されます。
-
-## キャラクターデータ(JSON)
-
-保存するのはパーツ構成・体格・カラー・格闘スタイル・シードだけです(3Dモデルは複製しません)。
-
-```json
-{ "id": "FTR-04821", "seed": 4821, "rig": "humanoid-v1",
-  "parts": { "head": "head_01", "eyes": "eyes_03", "...": "..." },
-  "bodyType": "muscular", "body": { "height": 0.15, "shoulder": 0.8, "...": 0 },
-  "colors": { "skinColor": "#D9A07A", "...": "#..." },
-  "style": "karate", "name": "", "school": "" }
-```
-
-GLB出力には、メッシュ・スキン・共通リグ(Aポーズ)・体格のモーフ値と、`Stance`(構え)・`TPose` のアニメーションが入ります。
-
-## 素材を作り直す
-
-`node tools/build-assets.mjs`(Playwright + Chromium が必要)
+three.js などのライブラリと、絵の目の画像は NPC GENERATOR のもの(`../npc-generator/vendor/`, `../npc-generator/tools/eye-tex/`)を共用している。
