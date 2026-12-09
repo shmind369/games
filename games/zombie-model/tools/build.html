@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>Zombie builder</title></head>
+<body>
+<p>Run <code>node tools/build.mjs</code> to build assets/zombie.glb with this page.</p>
+<script src="../../npc-generator/vendor/three.min.js"></script>
+<script src="../../npc-generator/vendor/BufferGeometryUtils.js"></script>
+<script src="../../npc-generator/vendor/GLTFExporter.js"></script>
+<script src="../../npc-generator/tools/part-lib.js"></script>
+<script src="zombie-lib.js"></script>
+<script>
+window.buildAll = async function () {
+  const { root, clips } = ZombieModel.buildZombie();
+  const buf = await new Promise((res, rej) => { try { new THREE.GLTFExporter().parse(root, res, { binary: true, animations: clips }); } catch (e) { rej(e); } });
+  let bin = ''; const u8 = new Uint8Array(buf);
+  for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
+</script>
+</body></html>
