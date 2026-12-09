@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>NPC Spin Kick</title>
+<style>
+  :root { --ink: #eee9df; --sub: #a7a39a; --acc: #e0a040; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1d24; color: var(--ink); font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; }
+  header { position: fixed; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 10px; padding: 10px 16px; pointer-events: none; }
+  header h1 { margin: 0; font-size: 16px; letter-spacing: .1em; text-shadow: 0 1px 3px #000; }
+  header h1 span { color: var(--acc); }
+  header a { margin-left: auto; color: var(--sub); font-size: 13px; text-decoration: none; pointer-events: auto; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center;
+    padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgba(0,0,0,.65)); }
+  button { appearance: none; border: 1px solid #555; background: rgba(40,40,46,.88); color: var(--ink); font: inherit; font-size: 14px; padding: 9px 14px; border-radius: 10px; cursor: pointer; }
+  button.on { background: var(--acc); border-color: var(--acc); color: #2a1a06; font-weight: 700; }
+  #go { font-size: 16px; font-weight: 800; padding: 11px 22px; background: var(--acc); border-color: var(--acc); color: #2a1a06; }
+  #tl { position: fixed; left: 16px; right: 16px; bottom: calc(70px + env(safe-area-inset-bottom)); height: 26px; }
+  #tl .track { position: absolute; left: 0; right: 0; top: 12px; height: 3px; background: #444a; border-radius: 2px; }
+  #tl .key { position: absolute; top: 6px; width: 10px; height: 14px; margin-left: -5px; background: #777; transform: rotate(45deg) scale(.7); border-radius: 2px; }
+  #tl .key.hit { background: var(--acc); }
+  #tl .head { position: absolute; top: 2px; width: 2px; height: 22px; background: #fff; margin-left: -1px; }
+  #tl .lbl { position: absolute; top: -14px; font-size: 11px; color: var(--sub); transform: translateX(-50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<header><h1>NPC <span>SPIN KICK</span></h1><a href="../../">← 一覧へ</a></header>
+<div id="tl"><div class="track"></div></div>
+<div class="bar">
+  <button id="go">技を出す</button>
+  <button data-s="1" class="on">等速</button><button data-s="0.4">スロー</button><button data-s="0.12">超スロー</button>
+  <button id="loop">連続</button>
+  <button id="dl">GLB保存</button>
+</div>
+<script type="importmap">{ "imports": { "three": "../car-dent/vendor/three.module.min.js" } }</script>
+<script type="module" src="main.js"></script>
+</body>
+</html>
