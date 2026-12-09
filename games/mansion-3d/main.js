@@ -490,15 +490,18 @@ const stars = (() => {
 })();
 const moon = new THREE.Mesh(new THREE.SphereGeometry(4, 20, 14), new THREE.MeshBasicMaterial({ color: 0xf3f0dc, fog: false }));
 moon.position.set(-70, 90, -110); scene.add(moon);
+const NIGHT_DIM = 0.45;
 function setNight(on) {
   ui.night = on;
   const sky = on ? 0x0a1022 : 0xbcd3e6;
   scene.background.setHex(sky); scene.fog.color.setHex(sky); scene.fog.near = on ? 50 : 70; scene.fog.far = on ? 130 : 160;
-  hemi.color.setHex(on ? 0x5a6a9a : 0xeef4ff); hemi.groundColor.setHex(on ? 0x15120e : 0x6a6050); hemi.intensity = on ? 0.35 : 1.6;
+  hemi.color.setHex(on ? 0x5a6a9a : 0xeef4ff); hemi.groundColor.setHex(on ? 0x15120e : 0x6a6050); hemi.intensity = on ? 0.25 : 1.6;
   sun.color.setHex(on ? 0x9fb4e8 : 0xfff2dc); sun.intensity = on ? 0.45 : 2.4; sun.position.set(on ? -30 : -22, on ? 38 : 34, on ? -20 : 26);
-  M.glass.emissive.setHex(on ? 0xffb35c : 0x000000); M.glass.emissiveIntensity = on ? 0.45 : 0; M.glass.opacity = on ? 0.55 : 0.38;
-  M.lamp.emissiveIntensity = on ? 2.2 : 1.2; M.water.emissive.setHex(on ? 0x0c2a40 : 0x000000);
+  M.glass.emissive.setHex(on ? 0xffb35c : 0x000000); M.glass.emissiveIntensity = on ? 0.22 : 0; M.glass.opacity = on ? 0.55 : 0.38;
+  M.lamp.emissiveIntensity = on ? 1.3 : 1.2; M.water.emissive.setHex(on ? 0x0c2a40 : 0x000000);
   stars.visible = moon.visible = on;
+  // night lighting is kept dim: every point light (rooms, chandeliers, lamp posts) runs at NIGHT_DIM of its strength
+  scene.traverse(o => { if (o.isPointLight) { if (o.userData.base == null) o.userData.base = o.intensity; o.intensity = o.userData.base * (on ? NIGHT_DIM : 1); } });
   updateNightLights();
   const b = document.getElementById('nightToggle'); b.textContent = on ? '夜' : '昼'; b.classList.toggle('on', on);
 }
