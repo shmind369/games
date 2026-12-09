@@ -148,8 +148,14 @@
     const a = TORSO[i], b = TORSO[i + 1], t = clamp((y - a[0]) / (b[0] - a[0]), 0, 1);
     const bl = bump(y, 0.87, 0.11);
     const m = S.m || 0, sh = bump(y, 1.07, 0.06), rib = bump(y, 1.0, 0.09), hip = bump(y, 0.68, 0.05);
-    const fx = (1 + S.s * (0.2 + 0.2 * bl)) * (1 + m * (0.1 * sh + 0.06 * rib + 0.03 * bl - 0.1 * hip));
-    const fz = (1 + S.s * (0.24 + 0.42 * bl)) * (1 + m * (0.12 * rib + 0.05 * bl - 0.06 * hip));
+    let fx = (1 + S.s * (0.2 + 0.2 * bl)) * (1 + m * (0.1 * sh + 0.06 * rib + 0.03 * bl - 0.1 * hip));
+    let fz = (1 + S.s * (0.24 + 0.42 * bl)) * (1 + m * (0.12 * rib + 0.05 * bl - 0.06 * hip));
+    // optional (used by FIGHTER GENERATOR): S.mu = muscle (broad shoulders and chest, tight waist), S.fat = heavyweight belly
+    const mu = S.mu || 0, fat = S.fat || 0;
+    if (mu || fat) {
+      fx *= (1 + mu * (0.16 * sh + 0.1 * rib - 0.05 * bl)) * (1 + fat * (0.14 * bl + 0.08 * hip + 0.05 * rib));
+      fz *= (1 + mu * (0.16 * rib + 0.04 * sh - 0.02 * bl)) * (1 + fat * (0.32 * bl + 0.1 * rib));
+    }
     return [y, lerp(a[1], b[1], t) * fx, lerp(a[2], b[2], t) * fz, lerp(a[3], b[3], t) + S.s * 0.03 * bl];
   }
   const inflate = (r, d) => [r[0], r[1] + d, r[2] + d, r[3]];
@@ -163,11 +169,12 @@
   };
   const SIDES = [[1, 'Left'], [-1, 'Right']];
   const limb = S => {
-    const m = S.m || 0, a = 1 + 0.14 * m, l = 1 + 0.07 * m;
+    const m = S.m || 0, mu = S.mu || 0, fat = S.fat || 0;
+    const a = (1 + 0.14 * m) * (1 + 0.32 * mu + 0.12 * fat), l = (1 + 0.07 * m) * (1 + 0.16 * mu + 0.16 * fat);
     return {
       upArm: [K(S, 0.042, 0.054) * a, K(S, 0.036, 0.046) * a], foreArm: [K(S, 0.035, 0.044) * a, K(S, 0.03, 0.037) * a],
       thigh: [K(S, 0.064, 0.085) * l, K(S, 0.048, 0.06) * l], shin: [K(S, 0.047, 0.06) * l, K(S, 0.036, 0.044) * l],
-      shoulder: K(S, 0.056, 0.07) * (1 + 0.16 * m), neck: K(S, 0.043, 0.052) * (1 + 0.3 * m),
+      shoulder: K(S, 0.056, 0.07) * (1 + 0.16 * m) * (1 + 0.3 * mu + 0.1 * fat), neck: K(S, 0.043, 0.052) * (1 + 0.3 * m) * (1 + 0.22 * mu + 0.15 * fat),
     };
   };
   const J = { sh: x => [x * 0.165, 1.075, 0], el: x => [x * 0.19, 0.87, 0], wr: x => [x * 0.213, 0.705, 0],
@@ -733,5 +740,9 @@
       try { new THREE.GLTFExporter().parse(obj, r => res(r), { binary: true }); } catch (e) { rej(e); }
     });
   }
-  window.NPCParts = { RIG, PARTS, MATS, TEXTURES, TEX_EYES, buildPartObject, exportGLB };
+  // building blocks shared with other generators (FIGHTER GENERATOR builds its own parts from these)
+  const lib = { V3, lerp, clamp, sstep, v, K, ellipsoid, capsule, tube, loft, torus, custom, tpl, torsoAt, cr, scaleRing, band, limb, J, SIDES, torsoW,
+    shinR, frontZ, backZ, sleeveUpper, boots, bodyPrims, HC, HR, headPrims, EARS, EYES, BROWS, HAIR, HAIR_C, HAIR_R, hairShell, tuft, texEye,
+    beardPrims, bandanaPrims, buildGeometry, makeSkeleton, MESH_NAMES, makeMaterial };
+  window.NPCParts = { RIG, PARTS, MATS, TEXTURES, TEX_EYES, buildPartObject, exportGLB, lib };
 })();

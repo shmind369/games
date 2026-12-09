@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>Fighter part builder</title></head>
+<body>
+<p>Run <code>node tools/build.mjs</code> to build the GLB part files with this page.</p>
+<script src="../../npc-generator/vendor/three.min.js"></script>
+<script src="../../npc-generator/vendor/BufferGeometryUtils.js"></script>
+<script src="../../npc-generator/vendor/GLTFExporter.js"></script>
+<script src="../../npc-generator/tools/part-lib.js"></script>
+<script src="fighter-lib.js"></script>
+<script>
+const loadImg = (src) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+window.buildAll = async function (textures, texMeta) {
+  Object.assign(NPCParts.TEX_EYES, texMeta || {});
+  for (const k in textures || {}) { const t = new THREE.Texture(await loadImg(textures[k])); t.needsUpdate = true; NPCParts.TEXTURES[k] = t; }
+  const out = [];
+  for (const def of FighterParts.PARTS) {
+    const buf = await NPCParts.exportGLB(FighterParts.buildPart(def));
+    let bin = ''; const u8 = new Uint8Array(buf);
+    for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    out.push({ file: def.file, meta: def.meta, b64: btoa(bin) });
+  }
+  return { rig: NPCParts.RIG, parts: out };
+};
+</script>
+</body></html>

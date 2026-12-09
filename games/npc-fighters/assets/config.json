@@ -1,0 +1,33 @@
+{
+  "title": "NPC FIGHTERS",
+  "rig": "rig.json",
+  "tabs": ["STYLE", "FACE", "HAIR", "BODY", "GEAR", "COLOR"],
+  "styles": [
+    { "id": "karate", "label": "空手家" },
+    { "id": "boxing", "label": "ボクサー" },
+    { "id": "kungfu", "label": "中国拳法" }
+  ],
+  "categories": [
+    { "id": "body", "label": "体格", "tab": "BODY", "dir": "body", "mesh": "Body_Mesh" },
+    { "id": "head", "label": "頭部", "tab": "FACE", "dir": "heads", "mesh": "Head_Mesh" },
+    { "id": "eyes", "label": "目", "tab": "FACE", "dir": "eyes", "mesh": "Eye_Mesh" },
+    { "id": "brows", "label": "眉", "tab": "FACE", "dir": "brows", "mesh": "Brow_Mesh" },
+    { "id": "hair", "label": "髪型", "tab": "HAIR", "dir": "hair", "mesh": "Hair_Mesh", "optional": true, "noneName": "スキンヘッド" },
+    { "id": "clothes", "label": "道着・装備", "tab": "GEAR", "dir": "clothes", "mesh": "Clothing_Mesh" },
+    { "id": "accessory", "label": "小物", "tab": "GEAR", "dir": "accessories", "mesh": "Accessories", "optional": true }
+  ],
+  "colors": {
+    "skinColor": { "label": "肌色", "materials": ["Skin"], "options": ["#F3CFAE", "#E8B995", "#C98E66", "#8D5A3B"] },
+    "hairColor": { "label": "髪色", "materials": ["Hair"], "options": ["#1E1A18", "#3A2A20", "#6B4A32", "#C9A86A", "#A8A6A2"] },
+    "eyeColor": { "label": "瞳の色", "materials": ["Iris"], "options": ["#3A2A20", "#2E5A8C", "#4A4A4A"] },
+    "mainColor": { "label": "道着・服の色", "materials": ["Cloth_Main"], "options": ["#F4F4F0", "#1F2226", "#2D4E8A", "#B5302A", "#D8A93A"],
+      "styleOptions": { "karate": ["#F4F4F0", "#F4F4F0", "#F4F4F0", "#1F2226", "#2D4E8A"], "boxing": ["#B5302A", "#2D4E8A", "#1F2226", "#D8A93A", "#F4F4F0", "#3E7A4A"], "kungfu": ["#1F2226", "#B5302A", "#F4F4F0", "#2D4E8A", "#C79A3B"] } },
+    "subColor": { "label": "ズボン・靴の色", "materials": ["Cloth_Sub"], "options": ["#1F2226", "#F4F4F0", "#B5302A"],
+      "styleOptions": { "boxing": ["#F4F4F0", "#1F2226", "#B5302A"], "kungfu": ["#1F2226", "#1F2226", "#F4F4F0", "#3A3F52"] } },
+    "beltColor": { "label": "帯・ベルト", "materials": ["Belt"], "options": ["#1A1A1A", "#6B4226", "#B5302A", "#F4F4F0", "#D8A93A"],
+      "styleOptions": { "karate": ["#1A1A1A", "#1A1A1A", "#6B4226", "#2D4E8A", "#D8A93A", "#3E7A4A"], "boxing": ["#F4F4F0", "#1F2226", "#D8A93A"], "kungfu": ["#B5302A", "#1F2226", "#F4F4F0", "#D8A93A"] } },
+    "gloveColor": { "label": "グローブ", "materials": ["Glove"], "options": ["#C0281F", "#1F3F8F", "#1A1A1A", "#F4F4F0"] },
+    "trimColor": { "label": "ライン・飾り", "materials": ["Trim"], "options": ["#F2F2EE", "#D8A93A", "#1A1A1A", "#B5302A"] },
+    "bandColor": { "label": "鉢巻", "materials": ["Headband"], "options": ["#F2F2EE", "#C0281F", "#1A1A1A"] }
+  }
+}
