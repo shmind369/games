@@ -675,7 +675,12 @@ fetch('assets/zombie.glb').then(r => r.arrayBuffer()).then(async buf => {
   }
   dirty = true;
 }).catch(e => console.warn('zombie load failed', e));
-document.getElementById('zToggle').addEventListener('click', e => { ui.zombies = !ui.zombies; zGroup.visible = ui.zombies; e.target.classList.toggle('on', ui.zombies); dirty = true; });
+const toastEl = document.getElementById('toast'); let toastT = 0;
+function toast(msg) { toastEl.textContent = msg; toastEl.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => toastEl.classList.remove('show'), 1800); }
+document.getElementById('zToggle').addEventListener('click', e => {
+  ui.zombies = !ui.zombies; zGroup.visible = ui.zombies; e.currentTarget.classList.toggle('on', ui.zombies); dirty = true;
+  toast(ui.zombies ? `ゾンビ ON（${zombies.length}体）` : 'ゾンビ OFF');
+});
 
 /* ============================== loop ============================== */
 const view = document.getElementById('view');
