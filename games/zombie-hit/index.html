@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Zombie Hit</title>
+<style>
+  :root { --ink: #eee9df; --sub: #a7a39a; --acc: #c8402f; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1c20; color: var(--ink); font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; }
+  header { position: fixed; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 10px; padding: 10px 16px; pointer-events: none; }
+  header h1 { margin: 0; font-size: 16px; letter-spacing: .1em; text-shadow: 0 1px 3px #000; }
+  header h1 span { color: var(--acc); }
+  header a, header button { pointer-events: auto; }
+  header a { margin-left: auto; color: var(--sub); font-size: 13px; text-decoration: none; }
+  button { appearance: none; border: 1px solid #555; background: rgba(40,40,46,.85); color: var(--ink); font: inherit; font-size: 13px; padding: 7px 12px; border-radius: 9px; cursor: pointer; }
+  #label { position: fixed; left: 50%; top: 22%; transform: translate(-50%, -50%); font-size: 28px; font-weight: 800; letter-spacing: .08em; color: #fff;
+    text-shadow: 0 2px 0 #7a1b12, 0 0 14px rgba(200,40,30,.8); opacity: 0; pointer-events: none; transition: opacity .2s; white-space: nowrap; }
+  #help { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); font-size: 12px; color: var(--sub);
+    background: linear-gradient(transparent, rgba(0,0,0,.6)); text-align: center; pointer-events: none; }
+  #help b { color: var(--ink); font-weight: 600; }
+</style>
+</head>
+<body>
+<header><h1>ZOMBIE <span>HIT</span></h1><button id="reset">最初から</button><a href="../../">← 一覧へ</a></header>
+<div id="label"></div>
+<div id="help">ゾンビをタップして攻撃 — <b>頭</b>:大きくのけ反る / <b>肩・腕</b>:半身にのけ反る / <b>胸・腹</b>:構わず向かってくる / <b>膝下</b>:ひざまずく</div>
+<script type="importmap">{ "imports": { "three": "../car-dent/vendor/three.module.min.js" } }</script>
+<script type="module" src="main.js"></script>
+</body>
+</html>
