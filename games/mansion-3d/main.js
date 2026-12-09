@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from '../car-dent/vendor/controls/OrbitControls.js';
 import { mergeGeometries } from '../car-dent/vendor/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from '../car-dent/vendor/loaders/GLTFLoader.js';
 import { FLOORS, ROOMS, DOORS, STAIR, atriumAt, FURNITURE } from './plan.js';
 
 /* ============================== renderer / scene ============================== */
@@ -610,6 +611,72 @@ canvas.addEventListener('pointermove', e => {
 });
 canvas.addEventListener('pointerup', () => { walk.look = null; });
 
+/* ============================== zombies ============================== */
+// The rigged zombie (Idle / Walk clips) wanders the house and the garden. It turns away from walls, railings, the
+// atrium edge and the stairs; in the walk-through it shuffles towards you once you are close on the same floor.
+const zGroup = new THREE.Group(); scene.add(zGroup);
+const zombies = []; ui.zombies = true;
+const ZSPAWN = [[1, 'hall'], [1, 'dining'], [1, 'reception'], [1, 'lounge'], [1, 'maid'], [2, 'hall2'], [2, 'master'], [2, 'guestB'], ['site', -6, 4], ['site', 5.5, 9], ['site', -3, 13]];
+function spawnPoint(sp) {
+  if (sp[0] === 'site') { const ez1 = FLOORS[0].P(0, 905)[1]; return [sp[1], -0.45, ez1 + sp[2]]; }
+  const F = FLOORS[sp[0] - 1], r = ROOMS.find(q => q.f === sp[0] && q.id === sp[1]), [a, b, c, d] = r.rects[0];
+  const [x0, z0] = F.P(a, b), [x1, z1] = F.P(c, d);
+  for (let k = 0; k < 400; k++) {   // room centre, or the nearest free floor around it (not the atrium hole, not the stairs)
+    const x = (x0 + x1) / 2 + (rnd() - 0.5) * (x1 - x0) * Math.min(1, k / 60), z = (z0 + z1) / 2 + (rnd() - 0.5) * (z1 - z0) * Math.min(1, k / 60);
+    if (cell(sp[0], ix(x), iz(z)) > 0 && onStair(x, z) == null && !(sp[0] === 2 && atriumAt(x, z))) return [x, F.base, z];
+  }
+  return null;
+}
+function zCanGo(zb, x, z) {
+  const sx = Math.sin(zb.yaw) * 0.3, sz = Math.cos(zb.yaw) * 0.3;
+  if (blocked(zb.x + sx, zb.z + sz, x + sx, z + sz, zb.y + 0.1)) return false;
+  if (onStair(x, z) != null || onStair(x + sx, z + sz) != null) return false;
+  return surfaces(x + sx, z + sz).some(h => Math.abs(h - zb.y) < 0.47) && surfaces(x, z).some(h => Math.abs(h - zb.y) < 0.47);
+}
+function setZState(zb, st) {
+  if (zb.state === st) return;
+  zb.state = st; const to = zb.act[st === 'idle' ? 'Idle' : 'Walk'], from = zb.act[st === 'idle' ? 'Walk' : 'Idle'];
+  to.reset().play(); from.crossFadeTo(to, 0.4, false);
+}
+function stepZombie(zb, dt) {
+  zb.t -= dt;
+  const dxp = camera.position.x - zb.x, dzp = camera.position.z - zb.z, dp = Math.hypot(dxp, dzp);
+  const chase = walk.active && Math.abs(walk.y - zb.y) < 1 && dp < 7;
+  if (chase) {
+    let d = Math.atan2(dxp, dzp) - zb.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+    zb.yaw += THREE.MathUtils.clamp(d, -dt * 2, dt * 2);
+    setZState(zb, dp < 1.1 ? 'idle' : 'walk');
+  } else if (zb.t <= 0) {   // wander: walk a while, sometimes stop and sway
+    if (zb.state === 'walk' && rnd() < 0.3) { setZState(zb, 'idle'); zb.t = 1.5 + rnd() * 2.5; }
+    else { setZState(zb, 'walk'); zb.yaw += (rnd() - 0.5) * 1.6; zb.t = 2 + rnd() * 4; }
+  }
+  if (zb.state === 'walk') {
+    const sp = zb.speed * dt, nx = zb.x + Math.sin(zb.yaw) * sp, nz = zb.z + Math.cos(zb.yaw) * sp;
+    if (zCanGo(zb, nx, nz)) {
+      zb.x = nx; zb.z = nz;
+      const hs = surfaces(nx, nz).filter(h => Math.abs(h - zb.y) < 0.47); zb.y += (Math.max(...hs) - zb.y) * Math.min(1, dt * 8);
+    } else if (!chase) zb.yaw += (rnd() < 0.5 ? -1 : 1) * (Math.PI / 2 + rnd() * Math.PI / 2);
+  }
+  zb.obj.position.set(zb.x, zb.y, zb.z); zb.obj.rotation.y = zb.yaw;
+  zb.obj.visible = zb.y > 1.9 ? groups.f2.visible : true;
+  zb.mixer.update(dt);
+}
+fetch('assets/zombie.glb').then(r => r.arrayBuffer()).then(async buf => {
+  const loader = new GLTFLoader();
+  for (const sp of ZSPAWN) {
+    const p = spawnPoint(sp); if (!p) continue;
+    const g = await loader.parseAsync(buf.slice(0), '');
+    const obj = g.scene; obj.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } });
+    const mixer = new THREE.AnimationMixer(obj), act = {};
+    for (const c of g.animations) act[c.name] = mixer.clipAction(c);
+    const zb = { obj, mixer, act, x: p[0], y: p[1], z: p[2], yaw: rnd() * Math.PI * 2, speed: 0.45 + rnd() * 0.25, t: rnd() * 3, state: null };
+    act.Walk.timeScale = zb.speed / 0.55; act.Idle.time = rnd() * 2; act.Walk.time = rnd() * 2;
+    setZState(zb, 'walk'); zGroup.add(obj); zombies.push(zb); stepZombie(zb, 0);
+  }
+  dirty = true;
+}).catch(e => console.warn('zombie load failed', e));
+document.getElementById('zToggle').addEventListener('click', e => { ui.zombies = !ui.zombies; zGroup.visible = ui.zombies; e.target.classList.toggle('on', ui.zombies); dirty = true; });
+
 /* ============================== loop ============================== */
 const view = document.getElementById('view');
 let dirty = true;   // render on demand: only when the view (or the scene) actually changed
@@ -621,6 +688,7 @@ const v = new THREE.Vector3(), clock = new THREE.Clock(), lastPos = new THREE.Ve
 renderer.setAnimationLoop(() => {
   const dt = Math.min(0.05, clock.getDelta());
   if (walk.active) stepWalk(dt); else controls.update();
+  if (ui.zombies && zombies.length) { for (const zb of zombies) stepZombie(zb, dt); dirty = true; }
   if (!camera.position.equals(lastPos) || !camera.quaternion.equals(lastQ)) { dirty = true; lastPos.copy(camera.position); lastQ.copy(camera.quaternion); }
   if (!dirty) return;
   dirty = false;
@@ -635,4 +703,4 @@ renderer.setAnimationLoop(() => {
     l.el.style.display = ''; l.el.style.transform = `translate(-50%,-50%) translate(${(v.x + 1) / 2 * w}px,${(1 - v.y) / 2 * h}px)`;
   }
 });
-window.mansion = { renderer, scene, setMode, setNight, walk, camera, controls, groups, edges, grids, surfaces, onStair, stairPos, tryMove };
+window.mansion = { zombies, renderer, scene, setMode, setNight, walk, camera, controls, groups, edges, grids, surfaces, onStair, stairPos, tryMove };
