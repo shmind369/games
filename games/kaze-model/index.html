@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kaze Model</title>
+<style>
+  :root { --bg: #161a2c; --panel: #1f2438; --ink: #e8eaf2; --sub: #9aa0b8; --acc: #d9a42b; --line: #343a55; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  body { display: flex; flex-direction: column; height: 100dvh; }
+  header { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 17px; letter-spacing: .08em; font-style: italic; }
+  header h1 small { font-size: 11px; color: var(--sub); font-style: normal; margin-right: 6px; }
+  header h1 span { color: var(--acc); }
+  header a { margin-left: auto; color: var(--sub); font-size: 13px; text-decoration: none; }
+  #view { position: relative; flex: 1; min-height: 0; }
+  #view canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #spec { position: absolute; left: 14px; top: 12px; font-size: 12px; color: var(--sub); line-height: 1.6; pointer-events: none; }
+  #spec b { display: block; font-size: 22px; color: var(--ink); font-style: italic; letter-spacing: .06em; }
+  #hint { position: absolute; left: 12px; bottom: 10px; font-size: 12px; color: var(--sub); background: rgba(0,0,0,.3); padding: 3px 8px; border-radius: 6px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 16px calc(10px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); }
+  .sec { display: flex; flex-direction: column; gap: 4px; }
+  .sec .lbl { font-size: 11px; color: var(--sub); }
+  .grp { display: flex; gap: 6px; flex-wrap: wrap; }
+  button { appearance: none; border: 1px solid var(--line); background: #2a3050; color: var(--ink); font: inherit; font-size: 13px; padding: 8px 12px; border-radius: 9px; cursor: pointer; }
+  button.on { background: var(--acc); border-color: var(--acc); color: #20180a; font-weight: 700; }
+  .sw { width: 34px; padding: 0; height: 34px; border-width: 2px; }
+  .sw.on { border-color: #fff; }
+  #dl { align-self: flex-end; margin-left: auto; background: #7a2a30; border-color: #7a2a30; }
+</style>
+</head>
+<body>
+<header><h1><small>VR-07S</small>KAZE <span>MODEL</span></h1><a href="../../">← 一覧へ</a></header>
+<div id="view"><div id="spec"><b>KAZE</b>カゼ / 仮想戦闘機体(サムライタイプ)</div><div id="hint">ドラッグで回転・ピンチで拡大</div></div>
+<div class="bar">
+  <div class="sec"><div class="lbl">向き</div><div class="grp" id="views"><button data-v="0" class="on">正面</button><button data-v="1">横</button><button data-v="2">後ろ</button><button data-v="3">斜め</button></div></div>
+  <div class="sec"><div class="lbl">モーション</div><div class="grp" id="anims"><button data-a="Idle" class="on">待機</button><button data-a="Walk">歩き</button><button data-a="">止める</button><button id="boneBtn">ボーン表示</button></div></div>
+  <div class="sec"><div class="lbl">武装</div><div class="grp" id="weps"><button data-w="rifle" class="on">ビームライフル</button><button data-w="katana">ビーム刀</button><button data-w="none">なし</button></div></div>
+  <div class="sec"><div class="lbl">カラー</div><div class="grp" id="cols">
+    <button class="sw on" data-c="standard" style="background:linear-gradient(135deg,#e6e7ee 50%,#2b2f6b 50%)" title="標準"></button>
+    <button class="sw" data-c="red" style="background:linear-gradient(135deg,#b8262b 50%,#5e1418 50%)" title="赤"></button>
+    <button class="sw" data-c="navy" style="background:linear-gradient(135deg,#2e3570 50%,#9aa0b8 50%)" title="紺"></button>
+    <button class="sw" data-c="green" style="background:linear-gradient(135deg,#6c7843 50%,#dcd8c6 50%)" title="緑"></button>
+  </div></div>
+  <button id="dl">GLB保存</button>
+</div>
+<script type="importmap">{ "imports": { "three": "../car-dent/vendor/three.module.min.js" } }</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from '../car-dent/vendor/controls/OrbitControls.js';
+import { GLTFExporter } from '../mesh-modeling-studio/vendor/exporters/GLTFExporter.js';
+import { buildKaze, makeClips } from './kaze.js';
+
+const view = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1)); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+view.prepend(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x161a2c); scene.fog = new THREE.Fog(0x161a2c, 7, 16);
+const camera = new THREE.PerspectiveCamera(30, 1, 0.05, 60);
+const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true; controls.minDistance = 1; controls.maxDistance = 10;
+scene.add(new THREE.HemisphereLight(0xdfe6ff, 0x262a3c, 1.25));
+const key = new THREE.DirectionalLight(0xffffff, 2.3); key.position.set(2, 4, 3); key.castShadow = true; key.shadow.mapSize.set(1024, 1024);
+Object.assign(key.shadow.camera, { left: -1.5, right: 1.5, top: 2.5, bottom: -0.3 }); key.shadow.bias = -0.0005; scene.add(key);
+const rim = new THREE.DirectionalLight(0x8fb0ff, 1.4); rim.position.set(-3, 2.5, -2.5); scene.add(rim);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(8, 64), new THREE.MeshStandardMaterial({ color: 0x1c2138, roughness: 0.35, metalness: 0.4 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+const grid = new THREE.GridHelper(16, 32, 0x3d4a8a, 0x2a3260); grid.position.y = 0.002; scene.add(grid);
+
+const kaze = buildKaze(THREE); scene.add(kaze.root);
+// bone display: the skeleton drawn on top, with a dot on every joint
+const skel = new THREE.SkeletonHelper(kaze.root); skel.material.depthTest = false; skel.material.transparent = true; skel.renderOrder = 10; skel.visible = false; scene.add(skel);
+const dots = new THREE.Group(); dots.visible = false; scene.add(dots);
+const dotGeo = new THREE.SphereGeometry(0.018, 10, 8), dotMat = new THREE.MeshBasicMaterial({ color: 0x5ff0ff, depthTest: false, transparent: true });
+for (const b of kaze.skeleton.bones) { const d = new THREE.Mesh(dotGeo, dotMat); d.renderOrder = 11; d.userData.bone = b; dots.add(d); }
+document.getElementById('boneBtn').addEventListener('click', e => {
+  const on = !skel.visible; skel.visible = dots.visible = on; e.currentTarget.classList.toggle('on', on);
+  for (const k of ['white', 'navy', 'red', 'gold', 'frame', 'hand']) { kaze.M[k].transparent = on; kaze.M[k].opacity = on ? 0.45 : 1; kaze.M[k].depthWrite = !on; }
+});
+const clips = makeClips(THREE, kaze.hipsRest);
+const mixer = new THREE.AnimationMixer(kaze.root), actions = {};
+for (const c of clips) actions[c.name] = mixer.clipAction(c);
+let current = null;
+function play(name) {
+  const next = actions[name] || null;
+  if (current && next && current !== next) { next.reset().play(); current.crossFadeTo(next, 0.3, false); }
+  else if (next) next.reset().play();
+  else { mixer.stopAllAction(); mixer.update(0); }
+  if (!next) for (const b of Object.values(kaze.bones)) b.quaternion.identity(), kaze.bones.Hips.position.fromArray(kaze.hipsRest);
+  current = next;
+}
+play('Idle');
+
+const VIEWS = [[0, 1.15, 4.6], [4.6, 1.15, 0], [0, 1.15, -4.6], [-2.6, 1.6, 3.7]];
+function setView(i) { camera.position.set(...VIEWS[i]); controls.target.set(0, 1.0, 0); controls.update(); }
+setView(3);
+document.querySelectorAll('#views button').forEach(b => b.classList.toggle('on', b.dataset.v === '3'));
+const pick = (sel, fn) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => { document.querySelectorAll(sel).forEach(x => x.classList.toggle('on', x === b)); fn(b.dataset); }));
+pick('#views button', d => setView(+d.v));
+document.querySelectorAll('#anims button[data-a]').forEach(b => b.addEventListener('click', () => { document.querySelectorAll('#anims button[data-a]').forEach(x => x.classList.toggle('on', x === b)); play(b.dataset.a); }));
+pick('#weps button', d => kaze.setWeapon(d.w));
+pick('#cols button', d => kaze.setPalette(d.c));
+document.getElementById('dl').addEventListener('click', () => {
+  const was = current ? current.getClip().name : ''; mixer.stopAllAction(); play('');
+  const op = {}; for (const k of ['white', 'navy', 'red', 'gold', 'frame', 'hand']) { const m = kaze.M[k]; op[k] = [m.transparent, m.opacity, m.depthWrite]; m.transparent = false; m.opacity = 1; m.depthWrite = true; }
+  new GLTFExporter().parse(kaze.root, buf => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' })); a.download = 'kaze.glb'; a.click();
+    for (const k in op) [kaze.M[k].transparent, kaze.M[k].opacity, kaze.M[k].depthWrite] = op[k];
+    current = null; play(was || '');
+  }, e => console.error(e), { binary: true, animations: clips });
+});
+function resize() { const w = view.clientWidth, h = view.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  mixer.update(Math.min(0.05, clock.getDelta())); controls.update();
+  if (dots.visible) for (const d of dots.children) d.userData.bone.getWorldPosition(d.position);
+  renderer.render(scene, camera);
+});
+window.kaze = { ...kaze, play, setView, camera, controls, mixer };
+</script>
+</body>
+</html>
