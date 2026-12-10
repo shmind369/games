@@ -44,6 +44,7 @@
 - [npc-generator](games/npc-generator) — Three.js製、共通骨格のGLBパーツを組み合わせてデフォルメ3D NPC(男女)を自動生成するツールのプロトタイプ(ランダム生成・JSON保存/再現・GLB出力、ゲームではない)
 - [monster-generator](games/monster-generator) — Three.js製、骨格テンプレート4種と共通パーツ73種をランダムに組み合わせて未知のモンスターを発見するツール(自動命名・名前シャッフル・モーション・図鑑・JSON保存/再現・GLB出力、ゲームではない)
 - [fighter-generator](games/fighter-generator) — Three.js製、共通リグにスキニングしたパーツと体格パラメータで格闘ゲーム用キャラクターを作るツールのプロトタイプ(A/Tポーズ・構え、JSON保存/再現、GLB出力、ゲームではない)
+- [memory-match](games/memory-match) — 4×4のカードをめくって8組のペアを揃える神経衰弱ゲーム(HTML/CSS/JS、ライブラリ不使用、スマホ/PC対応、2D)
 
 ## 公開ページ
 
