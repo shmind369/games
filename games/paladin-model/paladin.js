@@ -32,17 +32,40 @@ export function buildPaladin(THREE) {
     const g = new THREE.ExtrudeGeometry(s, { depth: Math.max(0.002, d - bev * 2), bevelEnabled: true, bevelThickness: bev, bevelSize: bev * 0.8, bevelSegments: 1 });
     g.translate(0, 0, -(d - bev * 2) / 2); return g;
   }
+  // Centre ridge: the plate is cut into four vertical strips (at x = 0 and x = ±half/2) and the front face of each strip is
+  // tilted, so seen from the front there is a sharp ridge down the middle and a second, shallower fold on each side.
+  // ridge = how far the centre line stands out (m); the offset is linear inside each strip, so every facet stays flat.
+  function clipX(pts, x0, keep) {
+    const out = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length], ina = (a[0] - x0) * keep >= -1e-9, inb = (b[0] - x0) * keep >= -1e-9;
+      if (ina) out.push(a);
+      if (ina !== inb) { const t = (x0 - a[0]) / (b[0] - a[0]); out.push([x0, a[1] + (b[1] - a[1]) * t]); }
+    }
+    return out;
+  }
+  function plate(pts, d, ridge) {
+    const mk = q => { const s = new THREE.Shape(); q.forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y))); s.closePath(); return shapeGeo(s, d); };
+    if (!ridge) return mk(pts);
+    const hw = Math.max(...pts.map(p => Math.abs(p[0]))), a = hw * 0.5, geos = [];
+    for (const [lo, hi] of [[-Infinity, -a], [-a, 0], [0, a], [a, Infinity]]) {
+      let q = pts; if (lo > -Infinity) q = clipX(q, lo, 1); if (hi < Infinity) q = clipX(q, hi, -1);
+      if (q.length >= 3) geos.push(mk(q));
+    }
+    const g = mergeGeometries(geos.map(x => { const y = x.index ? x.toNonIndexed() : x; y.clearGroups(); return y; })), p = g.attributes.position;
+    const f = x => { const u = Math.abs(x); return u < a ? ridge * (0.45 + 0.55 * (a - u) / a) : ridge * 0.45 * Math.max(0, hw - u) / (hw - a); };
+    for (let i = 0; i < p.count; i++) if (p.getZ(i) > 1e-6) p.setZ(i, p.getZ(i) + f(p.getX(i)));
+    g.computeVertexNormals(); return g;
+  }
   function cbox(w, h, d, o = {}) {
-    const c = Math.min(w, h) * (o.c ?? 0.22), s = new THREE.Shape();
-    s.moveTo(-w / 2 + c, -h / 2); s.lineTo(w / 2 - c, -h / 2); s.lineTo(w / 2, -h / 2 + c); s.lineTo(w / 2, h / 2 - c); s.lineTo(w / 2 - c, h / 2);
-    s.lineTo(-w / 2 + c, h / 2); s.lineTo(-w / 2, h / 2 - c); s.lineTo(-w / 2, -h / 2 + c); s.closePath();
-    const g = shapeGeo(s, d);
+    const c = Math.min(w, h) * (o.c ?? 0.22);
+    const g = plate([[-w / 2 + c, -h / 2], [w / 2 - c, -h / 2], [w / 2, -h / 2 + c], [w / 2, h / 2 - c], [w / 2 - c, h / 2], [-w / 2 + c, h / 2], [-w / 2, h / 2 - c], [-w / 2, -h / 2 + c]], d, o.ridge);
     const tb = o.tb ?? 1, tt = o.tt ?? 1, tbz = o.tbz ?? tb, ttz = o.ttz ?? tt, p = g.attributes.position;
     for (let i = 0; i < p.count; i++) { const t = (p.getY(i) + h / 2) / h, sx = tb + (tt - tb) * t, sz = tbz + (ttz - tbz) * t; p.setX(i, p.getX(i) * sx); p.setZ(i, p.getZ(i) * sz + (o.lean || 0) * (t - 0.5) * h); }
     g.computeVertexNormals(); return g;
   }
   // a flat plate from a polygon (points in the XY plane), extruded by d
-  const poly = (pts, d, k = 1) => { const s = new THREE.Shape(); pts.forEach(([x, y], i) => (i ? s.lineTo(x * k, y * k) : s.moveTo(x * k, y * k))); s.closePath(); return shapeGeo(s, d); };
+  const poly = (pts, d, k = 1, ridge = 0) => plate(pts.map(([x, y]) => [x * k, y * k]), d, ridge);
   const PENT = (w, h, tip) => [[-w / 2, h / 2], [w / 2, h / 2], [w / 2, h / 2 - tip], [0, -h / 2], [-w / 2, h / 2 - tip]];
   const KITE = [[-0.2, 0.3], [0.2, 0.3], [0.21, 0.05], [0.0, -0.33], [-0.21, 0.05]];
   const cyl = (r0, r1, h, seg = 10) => new THREE.CylinderGeometry(r0, r1, h, seg);
@@ -67,12 +90,15 @@ export function buildPaladin(THREE) {
   /* ---------- head: knight's armet, visor with a glowing slit, crest fin and red plume ---------- */
   part('Neck', cyl(0.045, 0.055, 0.12), 'frame', [0, 1.63, 0]);
   part('Neck', cbox(0.2, 0.06, 0.19, { tt: 0.85 }), 'armor', [0, 1.64, -0.01], null, 'Gorget');
-  part('Head', cbox(0.165, 0.17, 0.2, { tt: 0.72, ttz: 0.8, c: 0.3 }), 'armor', [0, 1.77, -0.005], null, 'Helmet');
+  part('Head', cbox(0.165, 0.17, 0.2, { tt: 0.72, ttz: 0.8, c: 0.3, ridge: 0.025 }), 'armor', [0, 1.77, -0.015], null, 'Helmet');
   { const g = grp('Head', [0, 1.745, 0.075], [-0.12, 0, 0], 'Visor');
-    g.add$(cbox(0.145, 0.11, 0.06, { tb: 0.45, c: 0.3, lean: 0.25 }), 'armor', [0, 0, 0]);
-    g.add$(cbox(0.105, 0.014, 0.01, { c: 0.4 }), 'eye', [0, 0.012, 0.033]);
-    for (const y of [0.032, -0.008, -0.026]) g.add$(new THREE.BoxGeometry(y > 0 ? 0.1 : 0.06, 0.006, 0.01), 'frame', [0, y, 0.031]);
-    for (const s of [-1, 1]) for (let k = 0; k < 3; k++) g.add$(new THREE.BoxGeometry(0.006, 0.006, 0.01), 'frame', [s * 0.025 + s * k * 0.012, -0.042, 0.026]); }
+    g.add$(cbox(0.145, 0.11, 0.06, { tb: 0.45, c: 0.3, lean: 0.25, ridge: 0.03 }), 'armor', [0, 0, 0]);
+    // the eye slit and the breaths follow the two centre facets of the visor
+    for (const s of [-1, 1]) {
+      const tilt = s * Math.atan2(0.03 * 0.55, 0.036), seg = (w, y, z, m) => g.add$(new THREE.BoxGeometry(w, m === 'eye' ? 0.014 : 0.006, 0.01), m, [s * w / 2, y, z], [0, tilt, 0]);
+      seg(0.052, 0.012, 0.058, 'eye'); seg(0.05, 0.032, 0.056, 'frame'); seg(0.03, -0.008, 0.056, 'frame');
+      for (let k = 0; k < 3; k++) g.add$(new THREE.BoxGeometry(0.006, 0.006, 0.01), 'frame', [s * 0.014 + s * k * 0.01, -0.038, 0.048 - k * 0.004]);
+    } }
   part('Head', cbox(0.018, 0.16, 0.2, { tt: 0.12, ttz: 0.35 }), 'armor', [0, 1.89, 0.03], [-0.25, 0, 0], 'CrestFin');
   part('Head', cbox(0.02, 0.06, 0.03), 'gold', [0, 1.85, -0.07], null, 'PlumeHolder');
   { // the plume: tapered segments sweeping up, back and down
@@ -84,28 +110,28 @@ export function buildPaladin(THREE) {
   }
   for (const s of [-1, 1]) part('Head', cyl(0.018, 0.018, 0.012, 8), 'gold', [s * 0.083, 1.75, 0.02], [0, 0, Math.PI / 2], 'VisorPivot');
   /* ---------- torso: pointed breastplate with a fleur-de-lis ---------- */
-  part('Chest', cbox(0.38, 0.26, 0.25, { tb: 0.76, tbz: 0.85 }), 'armor', [0, 1.44, 0.0], null, 'Cuirass');
-  part('Chest', cbox(0.31, 0.06, 0.23), 'armor', [0, 1.575, -0.005], null, 'Collar');
+  part('Chest', cbox(0.38, 0.26, 0.25, { tb: 0.76, tbz: 0.85, ridge: 0.035 }), 'armor', [0, 1.44, 0.0], null, 'Cuirass');
+  part('Chest', cbox(0.31, 0.06, 0.23, { ridge: 0.02 }), 'armor', [0, 1.575, -0.005], null, 'Collar');
   part('Chest', cbox(0.3, 0.24, 0.06, { tb: 0.8 }), 'armor', [0, 1.43, -0.14], null, 'Backplate');
   { const g = grp('Chest', [0, 1.45, 0.125], [-0.06, 0, 0], 'Breastplate');
-    g.add$(poly(PENT(0.27, 0.27, 0.11), 0.03), 'gold', [0, 0, -0.004]);
-    g.add$(poly(PENT(0.25, 0.25, 0.1), 0.036), 'armor', [0, 0.004, 0.002]);
-    fleur(g, 0, -0.005, 0.024, 1.1); }
+    g.add$(poly(PENT(0.27, 0.27, 0.11), 0.03, 1, 0.03), 'gold', [0, 0, -0.004]);
+    g.add$(poly(PENT(0.25, 0.25, 0.1), 0.036, 1, 0.035), 'armor', [0, 0.004, 0.002]);
+    fleur(g, 0, -0.005, 0.056, 1.1); }
   for (const s of [-1, 1]) part('Chest', cbox(0.09, 0.15, 0.2, { tb: 0.8 }), 'armor', [s * 0.165, 1.4, 0.0], null, 'Flank');
   part('Spine', cbox(0.22, 0.17, 0.16, { tb: 0.9, tt: 1.1 }), 'frame', [0, 1.24, 0], null, 'Abdomen');
-  for (let k = 0; k < 2; k++) part('Spine', cbox(0.27 - k * 0.02, 0.055, 0.21 - k * 0.01, { tb: 0.95 }), 'armor', [0, 1.25 - k * 0.055, 0.005], null, 'Fauld');
+  for (let k = 0; k < 2; k++) part('Spine', cbox(0.27 - k * 0.02, 0.055, 0.21 - k * 0.01, { tb: 0.95, ridge: 0.025 }), 'armor', [0, 1.25 - k * 0.055, 0.005], null, 'Fauld');
   /* ---------- waist: armoured front plate, navy cloth tabard and tassets with gold borders ---------- */
   part('Hips', cbox(0.26, 0.13, 0.18), 'frame', [0, 1.03, 0], null, 'Pelvis');
   part('Hips', cbox(0.31, 0.03, 0.22), 'gold', [0, 1.12, 0], null, 'Belt');
   { const g = grp('Hips', [0, 1.1, 0.115], [-0.1, 0, 0], 'Tabard');
-    g.add$(poly(PENT(0.2, 0.2, 0.08), 0.03), 'gold', [0, -0.1, -0.004]);
-    g.add$(poly(PENT(0.18, 0.18, 0.07), 0.036), 'armor', [0, -0.095, 0.002]);
+    g.add$(poly(PENT(0.2, 0.2, 0.08), 0.03, 1, 0.022), 'gold', [0, -0.1, -0.004]);
+    g.add$(poly(PENT(0.18, 0.18, 0.07), 0.036, 1, 0.025), 'armor', [0, -0.095, 0.002]);
     g.add$(cbox(0.15, 0.3, 0.012, { tb: 1.1, c: 0.05 }), 'gold', [0, -0.3, -0.016]);
     g.add$(cbox(0.13, 0.29, 0.014, { tb: 1.1, c: 0.05 }), 'cloth', [0, -0.3, -0.014]); }
   for (const s of [-1, 1]) {
     const g = grp('Hips', [s * 0.15, 1.1, 0.04], [-0.08, s * 0.45, s * 0.28], 'Tasset');
-    g.add$(cbox(0.17, 0.11, 0.03, { tb: 1.08 }), 'armor', [0, -0.05, 0.02]);
-    g.add$(cbox(0.17, 0.1, 0.03, { tb: 1.1 }), 'armor', [0, -0.13, 0.01]);
+    g.add$(cbox(0.17, 0.11, 0.03, { tb: 1.08, ridge: 0.015 }), 'armor', [0, -0.05, 0.02]);
+    g.add$(cbox(0.17, 0.1, 0.03, { tb: 1.1, ridge: 0.015 }), 'armor', [0, -0.13, 0.01]);
     g.add$(cbox(0.17, 0.3, 0.012, { tb: 1.12, c: 0.04 }), 'gold', [0, -0.3, -0.004]);
     g.add$(cbox(0.15, 0.29, 0.014, { tb: 1.12, c: 0.04 }), 'cloth', [0, -0.3, -0.002]);
   }
@@ -125,10 +151,10 @@ export function buildPaladin(THREE) {
     p.add$(cbox(0.014, 0.17, 0.17, { c: 0.08 }), 'cloth', [x(0.18), -0.15, 0], [0, 0, x(0.3)]);
     { const e = adder(new THREE.Group()); e.position.set(x(0.187), -0.15, 0); e.rotation.set(0, x(Math.PI / 2), 0); e.rotation.order = 'ZYX'; e.rotation.z = x(0.3); p.add(e); fleur(e, 0, 0.0, 0.0, 1.05); }
     part(L + 'Arm', cyl(0.045, 0.04, 0.3, 8), 'frame', [x(0.315), 1.37, 0], null, 'UpperArmFrame');
-    part(L + 'Arm', cbox(0.11, 0.16, 0.12, { tb: 0.85 }), 'armor', [x(0.318), 1.37, 0], null, 'Rerebrace');
+    part(L + 'Arm', cbox(0.11, 0.16, 0.12, { tb: 0.85, ridge: 0.015 }), 'armor', [x(0.318), 1.37, 0], null, 'Rerebrace');
     part(L + 'ForeArm', sph(0.05), 'frame', [x(0.33), 1.22, 0], null, 'Elbow');
     part(L + 'ForeArm', cbox(0.1, 0.1, 0.06, { tt: 0.3 }), 'armor', [x(0.33), 1.22, -0.06], [0.3, 0, 0], 'Couter');
-    part(L + 'ForeArm', cbox(0.125, 0.24, 0.135, { tt: 0.85, tb: 0.92 }), 'armor', [x(0.337), 1.07, 0], null, 'Vambrace');
+    part(L + 'ForeArm', cbox(0.125, 0.24, 0.135, { tt: 0.85, tb: 0.92, ridge: 0.02 }), 'armor', [x(0.337), 1.07, 0], null, 'Vambrace');
     part(L + 'ForeArm', cbox(0.135, 0.02, 0.145), 'gold', [x(0.337), 1.13, 0], null, 'VambraceTrim');
     part(L + 'ForeArm', cbox(0.14, 0.05, 0.15, { tb: 1.15 }), 'armor', [x(0.338), 0.955, 0], null, 'GauntletCuff');
     part(L + 'Hand', cbox(0.06, 0.09, 0.09), 'hand', [x(0.35), 0.875, 0.005], null, 'Palm');
@@ -141,15 +167,15 @@ export function buildPaladin(THREE) {
     const L = s > 0 ? 'Left' : 'Right', x = v => s * v;
     part(L + 'UpLeg', sph(0.065), 'frame', [x(0.12), 0.98, 0], null, 'HipJoint');
     part(L + 'UpLeg', cyl(0.06, 0.05, 0.4, 8), 'frame', [x(0.13), 0.77, 0], null, 'ThighFrame');
-    part(L + 'UpLeg', cbox(0.165, 0.32, 0.185, { tb: 0.78, tbz: 0.82 }), 'armor', [x(0.137), 0.76, 0.012], null, 'Cuisse');
+    part(L + 'UpLeg', cbox(0.165, 0.32, 0.185, { tb: 0.78, tbz: 0.82, ridge: 0.025 }), 'armor', [x(0.137), 0.76, 0.0], null, 'Cuisse');
     part(L + 'Leg', sph(0.06), 'frame', [x(0.14), 0.55, 0], null, 'KneeJoint');
-    part(L + 'Leg', cbox(0.13, 0.17, 0.09, { tb: 0.35, tt: 0.55 }), 'armor', [x(0.145), 0.56, 0.075], [-0.1, 0, 0], 'Poleyn');
+    part(L + 'Leg', cbox(0.13, 0.17, 0.09, { tb: 0.35, tt: 0.55, ridge: 0.03 }), 'armor', [x(0.145), 0.56, 0.07], [-0.1, 0, 0], 'Poleyn');
     for (const z of [-1, 1]) part(L + 'Leg', cbox(0.02, 0.07, 0.07, { c: 0.4 }), 'armor', [x(0.145) + z * 0.07, 0.555, 0.02], null, 'PoleynWing');
-    part(L + 'Leg', cbox(0.165, 0.38, 0.2, { tt: 0.82, tb: 1.06, ttz: 0.85, tbz: 1.08 }), 'armor', [x(0.148), 0.31, -0.005], null, 'Greave');
-    part(L + 'Leg', cbox(0.012, 0.3, 0.012), 'gold', [x(0.148), 0.32, 0.1], [-0.07, 0, 0], 'GreaveTrim');
+    part(L + 'Leg', cbox(0.165, 0.38, 0.2, { tt: 0.82, tb: 1.06, ttz: 0.85, tbz: 1.08, ridge: 0.03 }), 'armor', [x(0.148), 0.31, -0.012], null, 'Greave');
+    part(L + 'Leg', cbox(0.012, 0.3, 0.012), 'gold', [x(0.148), 0.32, 0.112], [-0.07, 0, 0], 'GreaveTrim');
     part(L + 'Leg', cbox(0.02, 0.22, 0.13), 'frame', [x(0.065), 0.31, -0.01], null, 'GreaveInner');
     part(L + 'Foot', sph(0.045), 'frame', [x(0.15), 0.11, 0], null, 'Ankle');
-    part(L + 'Foot', cbox(0.12, 0.08, 0.17, { tt: 0.75 }), 'armor', [x(0.152), 0.07, 0.02], null, 'Sabaton');
+    part(L + 'Foot', cbox(0.12, 0.08, 0.17, { tt: 0.75, ridge: 0.02 }), 'armor', [x(0.152), 0.07, 0.02], null, 'Sabaton');
     part(L + 'Foot', cbox(0.11, 0.05, 0.08), 'armor', [x(0.152), 0.035, 0.12], null, 'SabatonToe');
     part(L + 'Foot', cyl(0.0, 0.06, 0.09, 4), 'armor', [x(0.152), 0.035, 0.2], [Math.PI / 2, Math.PI / 4, 0], 'ToePoint');
     part(L + 'Foot', cbox(0.1, 0.08, 0.06, { tt: 0.7 }), 'frame', [x(0.152), 0.05, -0.08], null, 'Heel');
