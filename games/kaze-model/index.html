@@ -35,7 +35,7 @@
 <div id="view"><div id="spec"><b>KAZE</b>カゼ / 仮想戦闘機体(サムライタイプ)</div><div id="hint">ドラッグで回転・ピンチで拡大</div></div>
 <div class="bar">
   <div class="sec"><div class="lbl">向き</div><div class="grp" id="views"><button data-v="0" class="on">正面</button><button data-v="1">横</button><button data-v="2">後ろ</button><button data-v="3">斜め</button></div></div>
-  <div class="sec"><div class="lbl">モーション</div><div class="grp" id="anims"><button data-a="Idle" class="on">待機</button><button data-a="Walk">歩き</button><button data-a="">止める</button></div></div>
+  <div class="sec"><div class="lbl">モーション</div><div class="grp" id="anims"><button data-a="Idle" class="on">待機</button><button data-a="Walk">歩き</button><button data-a="">止める</button><button id="boneBtn">ボーン表示</button></div></div>
   <div class="sec"><div class="lbl">武装</div><div class="grp" id="weps"><button data-w="rifle" class="on">ビームライフル</button><button data-w="katana">ビーム刀</button><button data-w="none">なし</button></div></div>
   <div class="sec"><div class="lbl">カラー</div><div class="grp" id="cols">
     <button class="sw on" data-c="standard" style="background:linear-gradient(135deg,#e6e7ee 50%,#2b2f6b 50%)" title="標準"></button>
@@ -68,6 +68,15 @@ floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
 const grid = new THREE.GridHelper(16, 32, 0x3d4a8a, 0x2a3260); grid.position.y = 0.002; scene.add(grid);
 
 const kaze = buildKaze(THREE); scene.add(kaze.root);
+// bone display: the skeleton drawn on top, with a dot on every joint
+const skel = new THREE.SkeletonHelper(kaze.root); skel.material.depthTest = false; skel.material.transparent = true; skel.renderOrder = 10; skel.visible = false; scene.add(skel);
+const dots = new THREE.Group(); dots.visible = false; scene.add(dots);
+const dotGeo = new THREE.SphereGeometry(0.018, 10, 8), dotMat = new THREE.MeshBasicMaterial({ color: 0x5ff0ff, depthTest: false, transparent: true });
+for (const b of kaze.skeleton.bones) { const d = new THREE.Mesh(dotGeo, dotMat); d.renderOrder = 11; d.userData.bone = b; dots.add(d); }
+document.getElementById('boneBtn').addEventListener('click', e => {
+  const on = !skel.visible; skel.visible = dots.visible = on; e.currentTarget.classList.toggle('on', on);
+  for (const k of ['white', 'navy', 'red', 'gold', 'frame', 'hand']) { kaze.M[k].transparent = on; kaze.M[k].opacity = on ? 0.45 : 1; kaze.M[k].depthWrite = !on; }
+});
 const clips = makeClips(THREE, kaze.hipsRest);
 const mixer = new THREE.AnimationMixer(kaze.root), actions = {};
 for (const c of clips) actions[c.name] = mixer.clipAction(c);
@@ -88,20 +97,26 @@ setView(3);
 document.querySelectorAll('#views button').forEach(b => b.classList.toggle('on', b.dataset.v === '3'));
 const pick = (sel, fn) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => { document.querySelectorAll(sel).forEach(x => x.classList.toggle('on', x === b)); fn(b.dataset); }));
 pick('#views button', d => setView(+d.v));
-pick('#anims button', d => play(d.a));
+document.querySelectorAll('#anims button[data-a]').forEach(b => b.addEventListener('click', () => { document.querySelectorAll('#anims button[data-a]').forEach(x => x.classList.toggle('on', x === b)); play(b.dataset.a); }));
 pick('#weps button', d => kaze.setWeapon(d.w));
 pick('#cols button', d => kaze.setPalette(d.c));
 document.getElementById('dl').addEventListener('click', () => {
   const was = current ? current.getClip().name : ''; mixer.stopAllAction(); play('');
+  const op = {}; for (const k of ['white', 'navy', 'red', 'gold', 'frame', 'hand']) { const m = kaze.M[k]; op[k] = [m.transparent, m.opacity, m.depthWrite]; m.transparent = false; m.opacity = 1; m.depthWrite = true; }
   new GLTFExporter().parse(kaze.root, buf => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' })); a.download = 'kaze.glb'; a.click();
+    for (const k in op) [kaze.M[k].transparent, kaze.M[k].opacity, kaze.M[k].depthWrite] = op[k];
     current = null; play(was || '');
   }, e => console.error(e), { binary: true, animations: clips });
 });
 function resize() { const w = view.clientWidth, h = view.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 const clock = new THREE.Clock();
-renderer.setAnimationLoop(() => { mixer.update(Math.min(0.05, clock.getDelta())); controls.update(); renderer.render(scene, camera); });
+renderer.setAnimationLoop(() => {
+  mixer.update(Math.min(0.05, clock.getDelta())); controls.update();
+  if (dots.visible) for (const d of dots.children) d.userData.bone.getWorldPosition(d.position);
+  renderer.render(scene, camera);
+});
 window.kaze = { ...kaze, play, setView, camera, controls, mixer };
 </script>
 </body>

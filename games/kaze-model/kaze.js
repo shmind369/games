@@ -1,6 +1,8 @@
 // VR-07S KAZE - a samurai-type virtual combat frame, built procedurally from faceted armour parts.
 // The skeleton uses the NPC GENERATOR bone names (identity rest rotations, world-aligned axes; the frame faces +Z and its
 // left is +X). Every armour part is a rigid mesh parented to a bone, so the frame animates like a real machine.
+import { mergeGeometries } from '../car-dent/vendor/utils/BufferGeometryUtils.js';
+
 export const JOINTS = {
   Hips: [null, [0, 1.02, 0]], Spine: ['Hips', [0, 1.12, 0]], Chest: ['Spine', [0, 1.3, 0]], Neck: ['Chest', [0, 1.6, 0]], Head: ['Neck', [0, 1.67, 0]],
   LeftShoulder: ['Chest', [0.08, 1.55, 0]], LeftArm: ['LeftShoulder', [0.3, 1.55, 0]], LeftForeArm: ['LeftArm', [0.33, 1.22, 0]], LeftHand: ['LeftForeArm', [0.35, 0.93, 0]],
@@ -186,11 +188,38 @@ export function buildKaze(THREE) {
   // scabbard on the left hip
   const sc = grp('Hips', [0.26, 1.0, 0.02], [0.9, 0, -0.12], 'Scabbard'); sc.add$(cbox(0.04, 0.6, 0.05, { c: 0.4 }), 'navy', [0, -0.32, 0]); sc.add$(cbox(0.045, 0.03, 0.055), 'gold', [0, -0.03, 0]);
 
+  /* ---------- skinning: every part is baked into SkinnedMeshes (one per material and weapon set) bound to the
+     skeleton, each vertex weighted 100% to the bone its part hangs from (rigid skinning, like a real machine) ---------- */
+  root.updateMatrixWorld(true);
+  const boneList = Object.keys(JOINTS).map(n => bones[n]), skeleton = new THREE.Skeleton(boneList);
+  const setOf = o => { for (let p = o; p; p = p.parent) { if (p === rifle) return 'Rifle'; if (p === kDrawn) return 'Katana'; if (p === kSheathed) return 'KatanaHilt'; } return 'Body'; };
+  const buckets = {}, rigid = [];
+  root.traverse(o => { if (o.isMesh) { if (o.visible) rigid.push(o); else o.parent.remove(o); } });   // (the sheathed blade is never shown)
+  for (const m of rigid) {
+    let bone = m.parent; while (!bone.isBone) bone = bone.parent;
+    const src = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', src.attributes.position); g.setAttribute('normal', src.attributes.normal);
+    g.applyMatrix4(m.matrixWorld);
+    if (m.matrixWorld.determinant() < 0) {   // mirrored part: restore the triangle winding
+      for (const k of ['position', 'normal']) { const a = g.attributes[k]; for (let i = 0; i < a.count; i += 3) for (let c = 0; c < 3; c++) { const t = a.array[(i + 1) * 3 + c]; a.array[(i + 1) * 3 + c] = a.array[(i + 2) * 3 + c]; a.array[(i + 2) * 3 + c] = t; } }
+    }
+    const n = g.attributes.position.count, bi = boneList.indexOf(bone), si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) { si[i * 4] = bi; sw[i * 4] = 1; }
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4)); g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+    const key = setOf(m) + '|' + m.material.name; (buckets[key] = buckets[key] || []).push(g);
+  }
+  // drop the rigid parts and their (now empty) holder groups, keep only the bones
+  for (const b of boneList) for (const c of [...b.children]) if (!c.isBone) b.remove(c);
+  const sets = { Body: [], Rifle: [], Katana: [], KatanaHilt: [] };
+  for (const key in buckets) {
+    const [set, mat] = key.split('|'), sm = new THREE.SkinnedMesh(mergeGeometries(buckets[key]), M[mat]);
+    sm.name = set + '_' + mat; sm.castShadow = true; sm.frustumCulled = false;
+    root.add(sm); sm.bind(skeleton); sets[set].push(sm);
+  }
   function setPalette(key) { const P = PALETTES[key]; for (const k in P) M[k].color.setHex(P[k]); }
-  function setWeapon(w) { rifle.visible = w === 'rifle'; kDrawn.visible = w === 'katana'; kSheathed.visible = w !== 'katana'; }
+  function setWeapon(w) { const v = { Rifle: w === 'rifle', Katana: w === 'katana', KatanaHilt: w !== 'katana' }; for (const k in v) for (const m of sets[k]) m.visible = v[k]; }
   setPalette('standard'); setWeapon('rifle');
-  root.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
-  return { root, bones, M, setPalette, setWeapon, hipsRest: W.Hips.toArray() };
+  return { root, bones, skeleton, M, setPalette, setWeapon, hipsRest: W.Hips.toArray() };
 }
 
 /* ---------- motions (hand-set keys, 5 to 8 per clip) ---------- */
