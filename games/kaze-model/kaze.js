@@ -36,13 +36,38 @@ export function buildKaze(THREE) {
   }
   /* ---------- geometry helpers ---------- */
   // faceted armour block: rectangle with chamfered corners, extruded with a bevel; optional taper (scale at the bottom / top)
-  function cbox(w, h, d, o = {}) {
-    const c = Math.min(w, h) * (o.c ?? 0.22), s = new THREE.Shape();
-    s.moveTo(-w / 2 + c, -h / 2); s.lineTo(w / 2 - c, -h / 2); s.lineTo(w / 2, -h / 2 + c); s.lineTo(w / 2, h / 2 - c); s.lineTo(w / 2 - c, h / 2);
-    s.lineTo(-w / 2 + c, h / 2); s.lineTo(-w / 2, h / 2 - c); s.lineTo(-w / 2, -h / 2 + c); s.closePath();
+  // o.ridge: centre ridge (m). The plate is cut into four vertical strips (x = 0, ±half/2) and the front of each strip is
+  // tilted, so from the front there is a sharp ridge down the middle and a shallower fold either side; every facet stays flat.
+  function clipX(pts, x0, keep) {
+    const out = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length], ina = (a[0] - x0) * keep >= -1e-9, inb = (b[0] - x0) * keep >= -1e-9;
+      if (ina) out.push(a);
+      if (ina !== inb) { const t = (x0 - a[0]) / (b[0] - a[0]); out.push([x0, a[1] + (b[1] - a[1]) * t]); }
+    }
+    return out;
+  }
+  function extrude(q, d) {
+    const s = new THREE.Shape(); q.forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y))); s.closePath();
     const bev = Math.min(d * 0.2, 0.012);
     const g = new THREE.ExtrudeGeometry(s, { depth: Math.max(0.002, d - bev * 2), bevelEnabled: true, bevelThickness: bev, bevelSize: bev * 0.8, bevelSegments: 1 });
-    g.translate(0, 0, -(d - bev * 2) / 2);
+    g.translate(0, 0, -(d - bev * 2) / 2); g.clearGroups(); return g;
+  }
+  function plate(pts, d, ridge) {
+    if (!ridge) return extrude(pts, d);
+    const hw = Math.max(...pts.map(p => Math.abs(p[0]))), a = hw * 0.5, geos = [];
+    for (const [lo, hi] of [[-Infinity, -a], [-a, 0], [0, a], [a, Infinity]]) {
+      let q = pts; if (lo > -Infinity) q = clipX(q, lo, 1); if (hi < Infinity) q = clipX(q, hi, -1);
+      if (q.length >= 3) geos.push(extrude(q, d));
+    }
+    const g = mergeGeometries(geos), p = g.attributes.position;
+    const f = x => { const u = Math.abs(x); return u < a ? ridge * (0.45 + 0.55 * (a - u) / a) : ridge * 0.45 * Math.max(0, hw - u) / (hw - a); };
+    for (let i = 0; i < p.count; i++) if (p.getZ(i) > 1e-6) p.setZ(i, p.getZ(i) + f(p.getX(i)));
+    return g;
+  }
+  function cbox(w, h, d, o = {}) {
+    const c = Math.min(w, h) * (o.c ?? 0.22);
+    const g = plate([[-w / 2 + c, -h / 2], [w / 2 - c, -h / 2], [w / 2, -h / 2 + c], [w / 2, h / 2 - c], [w / 2 - c, h / 2], [-w / 2 + c, h / 2], [-w / 2, h / 2 - c], [-w / 2, -h / 2 + c]], d, o.ridge);
     const tb = o.tb ?? 1, tt = o.tt ?? 1, tbz = o.tbz ?? tb, ttz = o.ttz ?? tt, p = g.attributes.position;
     for (let i = 0; i < p.count; i++) { const t = (p.getY(i) + h / 2) / h, sx = tb + (tt - tb) * t, sz = tbz + (ttz - tbz) * t; p.setX(i, p.getX(i) * sx); p.setZ(i, p.getZ(i) * sz + (o.lean || 0) * (t - 0.5) * h); }
     g.computeVertexNormals(); return g;
@@ -64,17 +89,18 @@ export function buildKaze(THREE) {
 
   /* ---------- head: navy helmet, white face mask, cyan visor, golden V horns ---------- */
   part('Neck', cyl(0.045, 0.055, 0.12), 'frame', [0, 1.63, 0]);
-  part('Head', cbox(0.17, 0.15, 0.19, { tb: 0.9, tt: 0.85 }), 'navy', [0, 1.77, -0.005], null, 'Helmet');
-  part('Head', cbox(0.19, 0.05, 0.2, { c: 0.3 }), 'navy', [0, 1.725, -0.01], null, 'HelmetBrim');
-  part('Head', cbox(0.11, 0.1, 0.05, { tb: 0.55, tt: 1 }), 'white', [0, 1.715, 0.072], null, 'FaceMask');
-  part('Head', cbox(0.15, 0.035, 0.08, { tb: 1, tt: 0.7, c: 0.4 }), 'navy', [0, 1.785, 0.07], [0.25, 0, 0], 'Brow');
-  part('Head', cbox(0.11, 0.022, 0.012, { c: 0.4 }), 'eye', [0, 1.752, 0.102], [0, 0, 0], 'Visor');
+  part('Head', cbox(0.17, 0.15, 0.19, { tb: 0.9, tt: 0.85, ridge: 0.025 }), 'navy', [0, 1.77, -0.015], null, 'Helmet');
+  part('Head', cbox(0.19, 0.05, 0.2, { c: 0.3 }), 'navy', [0, 1.725, -0.02], null, 'HelmetBrim');
+  part('Head', cbox(0.11, 0.1, 0.05, { tb: 0.55, tt: 1, ridge: 0.018 }), 'white', [0, 1.715, 0.07], null, 'FaceMask');
+  part('Head', cbox(0.15, 0.035, 0.08, { tb: 1, tt: 0.7, c: 0.4, ridge: 0.03 }), 'navy', [0, 1.785, 0.065], [0.25, 0, 0], 'Brow');
+  // the visor follows the two centre facets of the face mask
+  for (const s of [-1, 1]) part('Head', cbox(0.056, 0.022, 0.012, { c: 0.4 }), 'eye', [s * 0.027, 1.752, 0.104], [0, s * Math.atan2(0.018 * 0.55, 0.0275), 0], 'Visor');
   for (const s of [-1, 1]) {
     part('Head', cbox(0.03, 0.075, 0.1, { tb: 0.8, tt: 0.9 }), 'white', [s * 0.075, 1.705, 0.03], [0, s * 0.25, s * 0.1], 'Cheek');
     part('Head', cbox(0.03, 0.08, 0.13, { tb: 1.3 }), 'navy', [s * 0.095, 1.7, -0.07], [0.35, s * 0.4, s * 0.35], 'NeckGuard');
     part('Head', cbox(0.03, 0.045, 0.06, { tt: 0.7 }), 'white', [s * 0.1, 1.755, -0.01], [0, 0, s * -0.2], 'Ear');
   }
-  for (let k = 0; k < 3; k++) part('Head', new THREE.BoxGeometry(0.008, 0.035, 0.012), 'frame', [(k - 1) * 0.022, 1.69, 0.103], null, 'MouthSlit');
+  for (let k = 0; k < 3; k++) part('Head', new THREE.BoxGeometry(0.008, 0.035, 0.012), 'frame', [(k - 1) * 0.022, 1.69, k === 1 ? 0.106 : 0.1], null, 'MouthSlit');
   part('Head', cbox(0.05, 0.06, 0.02, { tb: 0.4 }), 'gold', [0, 1.815, 0.088], [-0.2, 0, 0], 'Crest');
   {
     const sh = new THREE.Shape();
@@ -83,11 +109,11 @@ export function buildKaze(THREE) {
     for (const s of [-1, 1]) { const m = part('Head', hg, 'gold', [s * 0.01, 1.8, 0.09], [-0.25, s * -0.15, 0], 'Horn'); m.scale.x = s; }
   }
   /* ---------- torso ---------- */
-  part('Chest', cbox(0.36, 0.25, 0.24, { tb: 0.78, tbz: 0.85 }), 'navy', [0, 1.44, 0.01], null, 'ChestCore');
-  part('Chest', cbox(0.22, 0.14, 0.04, { tb: 0.7 }), 'navy', [0, 1.43, 0.125], [-0.08, 0, 0], 'ChestPlate');
+  part('Chest', cbox(0.36, 0.25, 0.24, { tb: 0.78, tbz: 0.85, ridge: 0.02 }), 'navy', [0, 1.44, 0.005], null, 'ChestCore');
+  part('Chest', cbox(0.22, 0.14, 0.04, { tb: 0.7, ridge: 0.035 }), 'navy', [0, 1.43, 0.13], [-0.08, 0, 0], 'ChestPlate');
   for (const s of [-1, 1]) {
     part('Chest', cbox(0.15, 0.1, 0.23), 'white', [s * 0.15, 1.54, 0], [0, 0, s * -0.12], 'Collar');
-    part('Chest', cbox(0.05, 0.035, 0.02), 'gold', [s * 0.1, 1.5, 0.13], [0, 0, s * 0.3], 'ChestVent');
+    part('Chest', cbox(0.05, 0.035, 0.02), 'gold', [s * 0.1, 1.5, 0.137], [0, s * 0.15, s * 0.3], 'ChestVent');
     part('Chest', cbox(0.08, 0.16, 0.2, { tb: 0.8 }), 'white', [s * 0.16, 1.4, 0.0], null, 'Flank');
     part('Chest', cyl(0.03, 0.04, 0.06, 8), 'frame', [s * 0.06, 1.38, -0.2], [Math.PI / 2, 0, 0], 'Thruster');
   }
@@ -97,11 +123,11 @@ export function buildKaze(THREE) {
   for (let k = 0; k < 2; k++) part('Spine', cbox(0.13, 0.05, 0.03), 'frame', [0, 1.2 + k * 0.065, 0.085], null, 'AbsPlate');
   /* ---------- waist and samurai skirt (kusazuri) ---------- */
   part('Hips', cbox(0.26, 0.13, 0.18), 'frame', [0, 1.03, 0], null, 'Pelvis');
-  part('Hips', cbox(0.32, 0.055, 0.22), 'white', [0, 1.11, 0], null, 'Belt');
-  part('Hips', cbox(0.05, 0.04, 0.02), 'gold', [0, 1.11, 0.118], null, 'Buckle');
+  part('Hips', cbox(0.32, 0.055, 0.22, { ridge: 0.02 }), 'white', [0, 1.11, 0], null, 'Belt');
+  part('Hips', cbox(0.05, 0.04, 0.02), 'gold', [0, 1.11, 0.134], null, 'Buckle');
   { const g = grp('Hips', [0, 1.08, 0.12], [-0.12, 0, 0], 'Tabard');
-    g.add$(cbox(0.19, 0.26, 0.03, { tb: 1.2 }), 'navy', [0, -0.13, 0]); g.add$(cbox(0.23, 0.03, 0.035, { c: 0.1 }), 'red', [0, -0.265, 0]);
-    g.add$(cbox(0.03, 0.02, 0.01), 'gold', [0.05, -0.04, 0.02]); }
+    g.add$(cbox(0.19, 0.26, 0.03, { tb: 1.2, ridge: 0.025 }), 'navy', [0, -0.13, 0]); g.add$(cbox(0.23, 0.03, 0.035, { c: 0.1, ridge: 0.027 }), 'red', [0, -0.265, 0]);
+    g.add$(cbox(0.03, 0.02, 0.01), 'gold', [0.05, -0.04, 0.03]); }
   for (const s of [-1, 1]) {
     const g = grp('Hips', [s * 0.17, 1.09, 0.0], [0, 0, s * 0.3], 'SideSkirt');
     g.add$(cbox(0.035, 0.24, 0.22, { tb: 1.1, tbz: 1.15 }), 'white', [s * 0.02, -0.12, 0]);
@@ -114,7 +140,7 @@ export function buildKaze(THREE) {
     const L = s > 0 ? 'Left' : 'Right', x = v => s * v;
     part(L + 'Shoulder', cyl(0.04, 0.04, 0.16, 8), 'frame', [x(0.2), 1.55, 0], [0, 0, Math.PI / 2], 'ShoulderAxle');
     part(L + 'Arm', sph(0.065), 'frame', [x(0.3), 1.55, 0], null, 'ShoulderJoint');
-    part(L + 'Arm', cbox(0.17, 0.12, 0.2, { tt: 0.85 }), 'white', [x(0.32), 1.6, 0], [0, 0, x(-0.15)], 'ShoulderCap');
+    part(L + 'Arm', cbox(0.17, 0.12, 0.2, { tt: 0.85, ridge: 0.02 }), 'white', [x(0.32), 1.6, 0], [0, 0, x(-0.15)], 'ShoulderCap');
     // the large sode (shoulder shield): navy plate, red top band, gold lower edge
     const sode = grp(L + 'Arm', [x(0.39), 1.66, 0], [0, 0, x(0.3)], 'Sode');
     sode.add$(cbox(0.045, 0.27, 0.27, { tbz: 1.1 }), 'navy', [x(0.03), -0.14, 0]);
@@ -122,10 +148,10 @@ export function buildKaze(THREE) {
     sode.add$(cbox(0.05, 0.025, 0.3, { c: 0.1 }), 'gold', [x(0.03), -0.275, 0]);
     sode.add$(cbox(0.05, 0.012, 0.2), 'red', [x(0.034), -0.16, 0]);
     part(L + 'Arm', cyl(0.045, 0.04, 0.3, 8), 'frame', [x(0.315), 1.37, 0], null, 'UpperArmFrame');
-    part(L + 'Arm', cbox(0.11, 0.17, 0.12, { tb: 0.85 }), 'white', [x(0.318), 1.36, 0], null, 'UpperArm');
+    part(L + 'Arm', cbox(0.11, 0.17, 0.12, { tb: 0.85, ridge: 0.015 }), 'white', [x(0.318), 1.36, 0], null, 'UpperArm');
     part(L + 'ForeArm', sph(0.05), 'frame', [x(0.33), 1.22, 0], null, 'Elbow');
     part(L + 'ForeArm', cbox(0.08, 0.06, 0.1), 'white', [x(0.33), 1.235, -0.045], [0.4, 0, 0], 'ElbowGuard');
-    part(L + 'ForeArm', cbox(0.13, 0.25, 0.14, { tt: 0.82, tb: 0.9 }), 'white', [x(0.337), 1.065, 0], null, 'ForeArm');
+    part(L + 'ForeArm', cbox(0.13, 0.25, 0.14, { tt: 0.82, tb: 0.9, ridge: 0.02 }), 'white', [x(0.337), 1.065, 0], null, 'ForeArm');
     part(L + 'ForeArm', cbox(0.012, 0.15, 0.07), 'red', [x(0.405), 1.08, 0], null, 'ForeArmStripe');
     part(L + 'ForeArm', cbox(0.12, 0.035, 0.13), 'navy', [x(0.338), 0.955, 0], null, 'Cuff');
     // fist
@@ -139,17 +165,17 @@ export function buildKaze(THREE) {
     const L = s > 0 ? 'Left' : 'Right', x = v => s * v;
     part(L + 'UpLeg', sph(0.065), 'frame', [x(0.12), 0.98, 0], null, 'HipJoint');
     part(L + 'UpLeg', cyl(0.06, 0.05, 0.4, 8), 'frame', [x(0.13), 0.77, 0], null, 'ThighFrame');
-    part(L + 'UpLeg', cbox(0.17, 0.34, 0.19, { tb: 0.75, tbz: 0.8 }), 'white', [x(0.137), 0.77, 0.012], null, 'Thigh');
-    part(L + 'UpLeg', cbox(0.07, 0.07, 0.02, { tb: 0.3 }), 'red', [x(0.14), 0.645, 0.085], [-0.1, 0, 0], 'ThighMark');
+    part(L + 'UpLeg', cbox(0.17, 0.34, 0.19, { tb: 0.75, tbz: 0.8, ridge: 0.025 }), 'white', [x(0.137), 0.77, 0.0], null, 'Thigh');
+    part(L + 'UpLeg', cbox(0.07, 0.07, 0.02, { tb: 0.3, ridge: 0.012 }), 'red', [x(0.137), 0.645, 0.088], [-0.1, 0, 0], 'ThighMark');
     part(L + 'Leg', sph(0.06), 'frame', [x(0.14), 0.55, 0], null, 'KneeJoint');
-    part(L + 'Leg', cbox(0.12, 0.14, 0.08, { tb: 0.7 }), 'white', [x(0.145), 0.56, 0.075], [-0.1, 0, 0], 'KneeCap');
-    part(L + 'Leg', cbox(0.17, 0.39, 0.2, { tt: 0.82, tb: 1.08, ttz: 0.85, tbz: 1.1 }), 'white', [x(0.148), 0.31, -0.005], null, 'Shin');
-    part(L + 'Leg', cbox(0.08, 0.15, 0.02, { tb: 0.35 }), 'red', [x(0.148), 0.42, 0.093], [-0.12, 0, 0], 'ShinMark');
+    part(L + 'Leg', cbox(0.12, 0.14, 0.08, { tb: 0.7, ridge: 0.03 }), 'white', [x(0.145), 0.56, 0.07], [-0.1, 0, 0], 'KneeCap');
+    part(L + 'Leg', cbox(0.17, 0.39, 0.2, { tt: 0.82, tb: 1.08, ttz: 0.85, tbz: 1.1, ridge: 0.03 }), 'white', [x(0.148), 0.31, -0.012], null, 'Shin');
+    part(L + 'Leg', cbox(0.08, 0.15, 0.02, { tb: 0.35, ridge: 0.015 }), 'red', [x(0.148), 0.42, 0.1], [-0.12, 0, 0], 'ShinMark');
     part(L + 'Leg', cbox(0.02, 0.22, 0.13), 'frame', [x(0.065), 0.31, -0.01], null, 'ShinInner');
     part(L + 'Leg', cbox(0.15, 0.08, 0.05), 'navy', [x(0.148), 0.17, -0.105], null, 'CalfFin');
     part(L + 'Foot', sph(0.045), 'frame', [x(0.15), 0.11, 0], null, 'Ankle');
-    part(L + 'Foot', cbox(0.12, 0.075, 0.2, { tt: 0.8 }), 'white', [x(0.152), 0.07, 0.04], null, 'FootTop');
-    part(L + 'Foot', cbox(0.125, 0.06, 0.1, { tt: 0.6, c: 0.4 }), 'navy', [x(0.152), 0.035, 0.17], null, 'Toe');
+    part(L + 'Foot', cbox(0.12, 0.075, 0.2, { tt: 0.8, ridge: 0.02 }), 'white', [x(0.152), 0.07, 0.035], null, 'FootTop');
+    part(L + 'Foot', cbox(0.125, 0.06, 0.1, { tt: 0.6, c: 0.4, ridge: 0.025 }), 'navy', [x(0.152), 0.035, 0.165], null, 'Toe');
     part(L + 'Foot', cbox(0.115, 0.09, 0.08, { tt: 0.7 }), 'red', [x(0.152), 0.05, -0.065], null, 'Heel');
     part(L + 'Foot', cbox(0.135, 0.025, 0.34, { c: 0.4 }), 'frame', [x(0.152), 0.0125, 0.05], null, 'Sole');
   }
