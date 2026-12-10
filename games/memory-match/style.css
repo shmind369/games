@@ -194,6 +194,7 @@ body {
 .card-front {
   transform: rotateY(180deg);
   background: var(--card-face);
+  color: #2b1d5c; /* override the greyed-out text colour browsers give disabled buttons */
   font-size: clamp(30px, 11vw, 58px);
   line-height: 1;
   user-select: none;
