@@ -45,6 +45,7 @@
 - [monster-generator](games/monster-generator) — Three.js製、骨格テンプレート4種と共通パーツ73種をランダムに組み合わせて未知のモンスターを発見するツール(自動命名・名前シャッフル・モーション・図鑑・JSON保存/再現・GLB出力、ゲームではない)
 - [fighter-generator](games/fighter-generator) — Three.js製、共通リグにスキニングしたパーツと体格パラメータで格闘ゲーム用キャラクターを作るツールのプロトタイプ(A/Tポーズ・構え、JSON保存/再現、GLB出力、ゲームではない)
 - [memory-match](games/memory-match) — 4×4のカードをめくって8組のペアを揃える神経衰弱ゲーム(HTML/CSS/JS、ライブラリ不使用、スマホ/PC対応、2D)
+- [axiom-clash-2](games/axiom-clash-2) — Claudeが考えたオリジナルの90年代風2D対戦格闘ゲーム。4人のオリジナルキャラ、コマンド必殺技・超必殺技・コンボ、CPU 3連戦アーケード/2P対戦、ゲームパッド・スマホ対応(Canvas 2D、ライブラリ不使用)
 
 ## 公開ページ
 
