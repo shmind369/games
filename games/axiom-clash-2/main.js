@@ -11,6 +11,8 @@
   buf.width = W; buf.height = H;
   const ctx = buf.getContext('2d');
   const view = { x: 0, y: 0, s: 1 };
+  let RS = 1; // internal render scale (sharper on hi-dpi screens)
+  function setRS(n) { if (n !== RS) { RS = n; buf.width = W * RS; buf.height = H * RS; } }
   let SW = 0, SH = 0, DPR = 1;
   let isTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
 
@@ -2218,6 +2220,7 @@
 
   function render() {
     G.clicks = [];
+    ctx.setTransform(RS, 0, 0, RS, 0, 0);
     ctx.save();
     switch (G.scene) {
       case 'title': drawTitle(); break;
@@ -2254,6 +2257,7 @@
     const s = Math.min(SW / W, availH / H);
     view.s = s; view.x = (SW - W * s) / 2;
     view.y = isTouch && portrait ? Math.max(0, (availH - H * s) / 2) : (SH - H * s) / 2;
+    setRS(G.forceRS || clamp(Math.ceil(view.s * DPR), 1, 2));
     layoutTouch();
   }
   window.addEventListener('resize', resize);
@@ -2262,6 +2266,7 @@
   let last = performance.now(), acc = 0;
   const STEP = 1000 / 60;
   function loop(now) {
+    if (G.manual) { last = now; requestAnimationFrame(loop); return; }
     acc += Math.min(100, now - last); last = now;
     let n = 0;
     while (acc >= STEP && n < 5) { update(); acc -= STEP; n++; }
@@ -2271,5 +2276,5 @@
   requestAnimationFrame(loop);
 
   // test / debug hook
-  window.__AC = { G, DEFS, Fighter, startMatch, update, render, keys, CPU };
+  window.__AC = { G, DEFS, Fighter, startMatch, update, render, keys, CPU, SFX, ctx, buf, setRS, skeleton, NORMALS, drawStatic, lerpPose, IDLE };
 })();
