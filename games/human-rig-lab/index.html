@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HUMAN RIG LAB</title>
+  <meta name="claude:search" content="A 3D human body modeling and auto-rigging lab in the browser. A seamless body mesh is generated from about forty blended shapes, then given a 21-bone skeleton and automatic skin weights. Adjust height and build with sliders, play animations, rotate joints, drag hands and feet with inverse kinematics, view weight heatmaps and export GLB.">
+  <style>
+    :root { --bg: #0f1117; --panel: #171a23; --line: #2a2f3d; --ink: #e9ecf3; --mute: #9aa3b8; --acc: #ff6b5a; --acc2: #4fd1c5; }
+    * { box-sizing: border-box; min-width: 0; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 14px/1.45 "Inter", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif; overflow: hidden; }
+    #app { display: grid; grid-template-columns: 330px 1fr; height: 100%; }
+    #panel { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 16px 16px 40px; }
+    #view { position: relative; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    h1 { font-size: 22px; margin: 0; letter-spacing: 0.02em; }
+    h1 span { color: var(--acc); }
+    .sub { color: var(--mute); font-size: 12px; margin: 2px 0 14px; }
+    h2 { font-size: 13px; color: var(--acc2); margin: 18px 0 8px; font-weight: 700; }
+    .row { display: grid; grid-template-columns: 92px 1fr 44px; align-items: center; gap: 8px; margin: 6px 0; }
+    .row label { color: var(--mute); font-size: 13px; }
+    .row output { text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--mute); }
+    input[type=range] { width: 100%; accent-color: var(--acc); height: 28px; }
+    .btns { display: flex; flex-wrap: wrap; gap: 6px; }
+    button { background: #232838; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px; font: inherit; font-size: 13px; cursor: pointer; min-height: 36px; }
+    button:hover { border-color: #46506a; }
+    button.on { background: var(--acc); border-color: var(--acc); color: #1a0c0a; font-weight: 700; }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--acc2); outline-offset: 2px; }
+    .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .swatches { display: flex; gap: 6px; flex-wrap: wrap; }
+    .sw { width: 30px; height: 30px; border-radius: 50%; border: 2px solid transparent; padding: 0; min-height: 0; }
+    .sw.on { border-color: #fff; }
+    select { background: #232838; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 6px; font: inherit; width: 100%; }
+    .hint { color: var(--mute); font-size: 12px; margin: 6px 0; }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
+    .stat { background: #11141c; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+    .stat b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
+    .stat span { color: var(--mute); font-size: 11px; }
+    #busy { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); background: rgba(0,0,0,0.7); padding: 6px 14px; border-radius: 20px; font-size: 13px; display: none; }
+    #sel { position: absolute; left: 14px; bottom: 14px; background: rgba(15,17,23,0.8); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; color: var(--mute); }
+    #sel b { color: var(--ink); }
+    #legend { position: absolute; right: 14px; bottom: 14px; background: rgba(15,17,23,0.8); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; display: none; }
+    #legend i { display: inline-block; width: 120px; height: 10px; vertical-align: middle; margin: 0 6px; background: linear-gradient(90deg, #1b2a6b, #2d8cff, #3bff9d, #ffe14d, #ff3b3b); border-radius: 3px; }
+    .note { font-size: 11px; color: var(--mute); margin-top: 18px; }
+    @media (max-width: 760px) {
+      #app { grid-template-columns: 1fr; grid-template-rows: 55% 45%; }
+      #panel { order: 2; border-right: 0; border-top: 1px solid var(--line); }
+      #view { order: 1; }
+    }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.min.js" } }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <aside id="panel">
+      <h1>HUMAN <span>RIG</span> LAB</h1>
+      <div class="sub">人体モデリング+自動リギング — Claude, 2026年12月</div>
+
+      <h2>モード</h2>
+      <div class="tabs" role="tablist">
+        <button data-mode="anim" class="on">アニメ</button>
+        <button data-mode="pose">ポーズ(FK)</button>
+        <button data-mode="ik">IK</button>
+      </div>
+      <div id="modeAnim">
+        <div class="btns" id="clips" style="margin-top:10px"></div>
+        <div class="row"><label for="speed">速度</label><input id="speed" type="range" min="0.2" max="2" step="0.05" value="1"><output>1.0×</output></div>
+      </div>
+      <div id="modePose" hidden>
+        <p class="hint">関節の丸をクリックして、回転リングをドラッグ。腰(hips)は移動もできます。</p>
+        <div class="btns"><button id="gzRot" class="on">回転</button><button id="gzMove">移動(腰)</button><button id="resetPose">ポーズをリセット</button></div>
+      </div>
+      <div id="modeIK" hidden>
+        <p class="hint">手足の黄色い球をドラッグすると、腕と脚が2ボーンIKで自動で曲がります。腰の丸を選んで動かすと、足を地面に固定したまま屈伸できます。</p>
+        <div class="btns"><button id="resetIK">IKをリセット</button></div>
+      </div>
+
+      <h2>体型(メッシュを再生成)</h2>
+      <div id="shape"></div>
+      <div class="row"><label for="hair">髪型</label><select id="hair"><option value="short">ショート</option><option value="tail">ポニーテール</option><option value="none">なし</option></select><span></span></div>
+      <div class="row"><label>肌の色</label><div class="swatches" id="skins"></div><span></span></div>
+      <div class="row"><label for="outfit">服</label><select id="outfit"><option value="sport">スポーツウェア</option><option value="none">なし(マネキン)</option></select><span></span></div>
+
+      <h2>表示</h2>
+      <div class="btns">
+        <button data-view="skin" class="on">スキン</button>
+        <button data-view="wire">ワイヤー</button>
+        <button data-view="weights">ウェイト</button>
+        <button data-view="xray">X線</button>
+        <button id="bonesBtn" class="on">骨格</button>
+      </div>
+      <p class="hint">ウェイト表示中は、関節をクリックするとそのボーンの影響範囲がヒートマップで出ます。</p>
+
+      <h2>データ</h2>
+      <div class="stats">
+        <div class="stat"><b id="stV">–</b><span>頂点</span></div>
+        <div class="stat"><b id="stT">–</b><span>三角形</span></div>
+        <div class="stat"><b id="stB">–</b><span>ボーン</span></div>
+        <div class="stat"><b id="stP">–</b><span>形状パーツ</span></div>
+        <div class="stat"><b>4</b><span>最大影響数</span></div>
+        <div class="stat"><b id="stMs">–</b><span>生成時間 ms</span></div>
+      </div>
+      <div class="btns" style="margin-top:12px"><button id="export">GLBで書き出し</button></div>
+      <p class="note">画像や3Dモデルのファイルは使っていません。体は約40個の形状を距離場でなめらかに融合し、Surface Nets法で1枚のメッシュに変換しています。ボーン配置とスキンウェイトも自動で計算しています。描画にはThree.js (MIT)を使用。</p>
+    </aside>
+    <main id="view">
+      <canvas id="c"></canvas>
+      <div id="busy">メッシュ生成中…</div>
+      <div id="sel">選択中: <b id="selName">なし</b></div>
+      <div id="legend">0<i></i>1 ウェイト</div>
+    </main>
+  </div>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
