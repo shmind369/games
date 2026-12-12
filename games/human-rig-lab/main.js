@@ -54,7 +54,7 @@ function ellipsoid(c, r, bone) {
   const [cx, cy, cz] = c, [rx, ry, rz] = r;
   const m = Math.max(rx, ry, rz);
   return {
-    bone, aabb: [cx - rx, cy - ry, cz - rz, cx + rx, cy + ry, cz + rz],
+    bone, kind: 'e', c, r, aabb: [cx - rx, cy - ry, cz - rz, cx + rx, cy + ry, cz + rz],
     f(px, py, pz) {
       const x = (px - cx) / rx, y = (py - cy) / ry, z = (pz - cz) / rz;
       const k0 = Math.sqrt(x * x + y * y + z * z);
@@ -70,7 +70,7 @@ function cone(a, b, r1, r2, bone) {
   const l2 = bax * bax + bay * bay + baz * baz, rr = r1 - r2, a2 = l2 - rr * rr, il2 = 1 / l2;
   const rm = Math.max(r1, r2);
   return {
-    bone, aabb: [Math.min(a[0], b[0]) - rm, Math.min(a[1], b[1]) - rm, Math.min(a[2], b[2]) - rm, Math.max(a[0], b[0]) + rm, Math.max(a[1], b[1]) + rm, Math.max(a[2], b[2]) + rm],
+    bone, kind: 'c', a, b, r1, r2, aabb: [Math.min(a[0], b[0]) - rm, Math.min(a[1], b[1]) - rm, Math.min(a[2], b[2]) - rm, Math.max(a[0], b[0]) + rm, Math.max(a[1], b[1]) + rm, Math.max(a[2], b[2]) + rm],
     f(px, py, pz) {
       const pax = px - a[0], pay = py - a[1], paz = pz - a[2];
       const y = pax * bax + pay * bay + paz * baz, z = y - l2;
@@ -816,6 +816,7 @@ rebuild();
 resize();
 const clock = new THREE.Clock();
 function loop() {
+  if (state.manual) { requestAnimationFrame(loop); return; } // frames driven externally (video capture)
   const dt = Math.min(0.05, clock.getDelta());
   if (state.mode === 'anim') applyAnimation(dt);
   else if (state.mode === 'ik') applyIK();
@@ -825,4 +826,11 @@ function loop() {
 }
 loop();
 
-window.__RIG = { state, params, setMode, setView, select, B: n => B(n), rig: () => rig, ikTargets, camera, orbit, CLIPS, renderer };
+function step(dt) { // advance and draw one frame by hand (used when state.manual is set)
+  if (state.mode === 'anim') applyAnimation(dt);
+  else if (state.mode === 'ik') applyIK();
+  orbit.update();
+  renderer.render(scene, camera);
+}
+window.__RIG = { state, params, setMode, setView, select, B: n => B(n), rig: () => rig, ikTargets, camera, orbit, CLIPS, renderer,
+  THREE, scene, step, rebuild, defineBody, restPose, placeIKTargets, updateMarkers, paintColors, paintWeights, BI, bodyMat };
