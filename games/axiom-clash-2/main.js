@@ -2276,5 +2276,5 @@
   requestAnimationFrame(loop);
 
   // test / debug hook
-  window.__AC = { G, DEFS, Fighter, startMatch, update, render, keys, CPU, SFX, ctx, buf, setRS, skeleton, NORMALS, drawStatic, lerpPose, IDLE };
+  window.__AC = { G, DEFS, Fighter, startMatch, update, render, keys, CPU, SFX, ctx, buf, setRS, skeleton, NORMALS, drawStatic, lerpPose, IDLE, STAGES };
 })();
