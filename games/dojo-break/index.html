@@ -40,10 +40,19 @@ nav{display:flex;align-items:center;justify-content:space-between;min-height:6dv
 #app.compact #choices button{padding:0 7px;font-size:12px}
 #app.compact #message{flex:1;min-width:0;font-size:11px}
 #app.compact:not(.training) #menu.select #message{display:none}
+
+#pad,.training nav b,.training #keys .key:nth-child(odd),.training #message{display:none}
+.training #panel{position:relative;padding:1.3dvh 2% max(env(safe-area-inset-bottom),1.8dvh)}
+.training nav{position:absolute;left:2%;width:39%;bottom:max(env(safe-area-inset-bottom),.5dvh);justify-content:center;min-height:0}
+.training #keys{width:55.775%;align-self:flex-end;grid-template-columns:1fr;gap:.94dvh}
+.training #keys .key{flex-direction:row}
+.training .key span{font-size:clamp(14px,4.4vw,23px)}
+.training #pad{position:absolute;display:flex;align-items:center;justify-content:space-between;top:46%;transform:translateY(-50%);left:2%;width:min(39%,28dvh);aspect-ratio:1;border:3px solid #a3b7d0;border-radius:50%;background:radial-gradient(#192e46,#344860);box-shadow:inset 0 5px 12px #070f2077,0 5px 10px #0005;color:#dfebfa;padding:0 4px;font-size:clamp(12px,4vw,22px)}
+#pad i{position:absolute;left:27%;width:46%;aspect-ratio:1;border-radius:50%;background:linear-gradient(#f3f8ff,#a3b0c5);border:2px solid #d6e0ef;box-shadow:0 5px 8px #0008;transform:translateX(var(--dx,0%));pointer-events:none}
 </style>
 <div id="app"><section id="arena"><canvas id="bg"></canvas><canvas id="view"></canvas><canvas id="fx"></canvas>
 <header><div><small>SCORE</small><strong id="score">00000</strong></div><div><small>LIFE</small><div id="life">♥♥♥</div></div><div><small>LEVEL</small><strong id="level">01</strong></div><button hidden id="reset">↺ リセット</button><button id="pause" aria-label="一時停止">Ⅱ</button></header>
 <div id="banner">DOJO BREAK</div><div id="menu" class="select"><div id="message">ガラス玉が輪に入る瞬間に同じ側・高さをタップ</div><div id="choices"><button id="go">▶ 通常モード</button><button id="other">サンドバッグ</button></div></div></section>
-<section id="panel"><nav><b>◀ LEFT</b><button id="audio">SOUND ON</button><b>RIGHT ▶</b></nav><div id="keys"></div></section></div>
+<section id="panel"><nav><b>◀ LEFT</b><button id="audio">SOUND ON</button><b>RIGHT ▶</b></nav><div id="pad" aria-label="左右に移動"><span>◀</span><i></i><span>▶</span></div><div id="keys"></div></section></div>
 <div id="rotate">スマートフォンを縦向きにしてください</div>
-<script src="game.js?v=bag1"></script></html>
+<script src="game.js?v=solo1"></script></html>
