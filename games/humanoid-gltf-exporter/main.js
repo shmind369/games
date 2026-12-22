@@ -770,12 +770,36 @@ function detectHingeBones(bonesList) {
 let SIDE_AXIS_WORLD = new THREE.Vector3(1, 0, 0);
 let HINGE_BONES = [];
 let hingeAxisByBoneName = {};
+// Rig v2: GLTFLoader strips punctuation (Forearm.R -> ForearmR).
+// Use actual bone objects; do not assume display names or overwrite the bind quaternion.
+let elbowPairByName = {};
+let elbowRestByName = {};
+function elbowPair(b) { return b ? elbowPairByName[b.name] || null : null; }
+function elbowAngle(bone, axis, rest) {
+  const q = rest.clone().invert().multiply(bone.quaternion).normalize();
+  const a = 2 * Math.atan2(new THREE.Vector3(q.x,q.y,q.z).dot(axis), q.w);
+  return Math.atan2(Math.sin(a), Math.cos(a));
+}
 
 function recomputeHingeAndSideAxis(bonesList) {
   SIDE_AXIS_WORLD = computeSideAxisWorldGeneric(bonesList);
   HINGE_BONES = detectHingeBones(bonesList);
   hingeAxisByBoneName = {};
   for (const b of HINGE_BONES) hingeAxisByBoneName[b.name] = computeHingeAxisLocal(b);
+  elbowPairByName = {};
+  elbowRestByName = {};
+  const byCanonical = new Map(bonesList.map(b => [b.name.replace(/[._ -]/g, "").toLowerCase(), b]));
+  for (const side of ["L", "R"]) {
+    const bend = byCanonical.get("forearm" + side.toLowerCase());
+    const twist = byCanonical.get("forearmtwist" + side.toLowerCase());
+    if (!bend || !twist || twist.parent !== bend) continue;
+    const pair = { bend, twist, side, sign: side === "L" ? -1 : 1 };
+    elbowPairByName[bend.name] = elbowPairByName[twist.name] = pair;
+    elbowRestByName[bend.name] = bend.quaternion.clone();
+    elbowRestByName[twist.name] = twist.quaternion.clone();
+    hingeAxisByBoneName[bend.name] = { key: "z", axis: new THREE.Vector3(0, 0, 1) };
+    hingeAxisByBoneName[twist.name] = { key: "y", axis: new THREE.Vector3(0, 1, 0) };
+  }
 }
 
 // ---------- 選択中のボーンを操作する3軸回転ギズモ(スマートフォン向け) ----------
@@ -906,12 +930,15 @@ function updateGizmoTransform() {
 // ヒンジ関節の場合は、唯一有効な軸をレイヤー0(全カメラ共通)に戻し、
 // どのビューからでも常に操作できるようにする
 function updateGizmoAxesForSelection() {
+  const pair = elbowPair(selectedBone);
   const hinge = selectedBone ? hingeAxisByBoneName[selectedBone.name] : null;
   for (const key of ["x", "y", "z"]) {
     const ring = ringByAxisKey[key];
     const isHingeAxis = hinge && hinge.key === key;
-    const layer = hinge ? 0 : LAYER_BY_AXIS_KEY[key];
-    ring.group.visible = hinge ? isHingeAxis : !!selectedBone;
+    const layer = pair || hinge ? 0 : LAYER_BY_AXIS_KEY[key];
+    ring.group.visible = pair ? key !== "x" : hinge ? isHingeAxis : !!selectedBone;
+    // Different radii keep the two orthogonal rings easy to select on a phone.
+    ring.group.scale.setScalar(pair ? (key === "y" ? 0.78 : 1.12) : 1);
     // レイヤーは各メッシュ自身に設定する必要がある(Three.jsでは親Groupの
     // layersは子に自動で伝播しないため、グループにセットするだけでは
     // カメラ側のレイヤー制限が効かない)
@@ -927,6 +954,11 @@ function updateGizmoAxesForSelection() {
 // ヒンジ関節はどのビューでも唯一の軸のみを返す
 function activeGizmoRings(viewKey) {
   if (!selectedBone) return [];
+  const pair = elbowPair(selectedBone);
+  if (pair) return [
+    { key: "z", ring: ringZ, axisLocal: ringLocalAxis("z"), targetBone: pair.bend, pair, kind: "bend" },
+    { key: "y", ring: ringY, axisLocal: ringLocalAxis("y"), targetBone: pair.twist, pair, kind: "twist" },
+  ];
   const hinge = hingeAxisByBoneName[selectedBone.name];
   if (hinge) {
     return [{ key: hinge.key, ring: ringByAxisKey[hinge.key], axisLocal: ringLocalAxis(hinge.key) }];
@@ -955,6 +987,9 @@ const boneSelectEl = document.getElementById("boneSelect");
 const selectedBoneLabelEl = document.getElementById("selectedBoneLabel");
 
 function setSelectedBone(b) {
+  // Selecting the twist helper also selects the anatomical elbow; both controls stay visible.
+  const pair = elbowPair(b);
+  if (pair) b = pair.bend;
   // IK MODEの手足の上腕・前腕(太もも・すね)はリングで直接回さず、IKターゲットを選ぶ
   const ikLimb = b ? ikLimbOfBone(b) : null;
   if (ikLimb && isIK(ikLimb)) {
@@ -2220,6 +2255,27 @@ function pickGizmoRingAt(clientX, clientY) {
   const viewKey = viewAt(clientX, clientY);
   setRaycasterFromClient(clientX, clientY, viewKey);
   const rings = activeGizmoRings(viewKey);
+  if (elbowPair(selectedBone)) {
+    // Compare projected centerlines rather than overlapping thick hit-proxies.
+    selectionGizmo.updateMatrixWorld(true);
+    let best = null, bestDist = 24;
+    for (const r of rings) {
+      let prev = null;
+      for (let i = 0; i <= 64; i++) {
+        const a = Math.PI * 2 * i / 64;
+        const world = r.ring.group.localToWorld(new THREE.Vector3(RING_RADIUS*Math.cos(a),RING_RADIUS*Math.sin(a),0));
+        const p = worldToClient(world, viewKey);
+        if (prev) {
+          const dx=p.x-prev.x,dy=p.y-prev.y,len=dx*dx+dy*dy;
+          const t=len?THREE.MathUtils.clamp(((clientX-prev.x)*dx+(clientY-prev.y)*dy)/len,0,1):0;
+          const d=Math.hypot(clientX-prev.x-t*dx,clientY-prev.y-t*dy);
+          if (d<bestDist) {bestDist=d;best=r;}
+        }
+        prev=p;
+      }
+    }
+    return best;
+  }
   const hits = raycaster.intersectObjects(rings.map((r) => r.ring.hitProxy), false);
   if (hits.length === 0) return null;
   return rings.find((r) => r.ring.hitProxy === hits[0].object) || null;
@@ -2457,7 +2513,8 @@ let activeRingDrag = null; // { key, axisLocal, center, sign, startAngle, startQ
 function beginRingDrag(evt, ringHit, key) {
   const center = new THREE.Vector3();
   selectedBone.getWorldPosition(center);
-  const axisWorld = ringHit.axisLocal.clone().applyQuaternion(selectedBone.getWorldQuaternion(new THREE.Quaternion())).normalize();
+  const target = ringHit.targetBone || selectedBone;
+  const axisWorld = ringHit.axisLocal.clone().applyQuaternion(target.getWorldQuaternion(new THREE.Quaternion())).normalize();
   // 軸がカメラの手前側(視点側)を向いている場合、画面上で見える回転方向が
   // 逆になるため、角度の符号を反転してドラッグ方向と回転方向の体感を揃える
   const camForward = new THREE.Vector3();
@@ -2468,7 +2525,15 @@ function beginRingDrag(evt, ringHit, key) {
     key: ringHit.key,
     axisLocal: ringHit.axisLocal.clone(),
     center, sign, startAngle,
-    startQuat: selectedBone.quaternion.clone(),
+    startQuat: target.quaternion.clone(),
+    targetBone: target,
+    pair: ringHit.pair || null,
+    kind: ringHit.kind,
+    rest: ringHit.pair ? elbowRestByName[target.name].clone() : null,
+    startLocal: ringHit.pair ? elbowAngle(target, ringHit.axisLocal, elbowRestByName[target.name]) : 0,
+    prevAngle: startAngle, accumulated: 0, prevX: evt.clientX, prevY: evt.clientY,
+    viewKey: key, edgeOn: Math.abs(axisWorld.dot(camForward)) < 0.20,
+    axisWorld,
   };
 }
 
@@ -2513,9 +2578,27 @@ function onPointerMovePose(evt) {
   if (activeRingDrag) {
     const key = viewAt(evt.clientX, evt.clientY); // ドラッグ中に象限をまたいでも、その時点のビューで再投影する
     const currentAngle = screenAngleAround(activeRingDrag.center, evt.clientX, evt.clientY, key);
-    const deltaAngle = (currentAngle - activeRingDrag.startAngle) * activeRingDrag.sign;
-    const dq = new THREE.Quaternion().setFromAxisAngle(activeRingDrag.axisLocal, deltaAngle);
-    selectedBone.quaternion.copy(activeRingDrag.startQuat).multiply(dq);
+    const d = activeRingDrag;
+    if (d.pair) {
+      // Free/orthographic views: unwrap incremental angle; use linear drag when edge-on.
+      let step = Math.atan2(Math.sin(currentAngle-d.prevAngle), Math.cos(currentAngle-d.prevAngle))*d.sign;
+      if (d.edgeOn) {
+        const c = worldToClient(d.center,key);
+        const a = worldToClient(d.center.clone().add(d.axisWorld.clone().multiplyScalar(0.2)),key);
+        const tx=-(a.y-c.y),ty=a.x-c.x,l=Math.hypot(tx,ty)||1;
+        step=((evt.clientX-d.prevX)*tx+(evt.clientY-d.prevY)*ty)/l*0.012*d.sign;
+      }
+      if (key !== d.viewKey) step=0;
+      d.accumulated += step; d.prevAngle=currentAngle; d.prevX=evt.clientX;d.prevY=evt.clientY;d.viewKey=key;
+      const sign=d.kind==="bend"?d.pair.sign:1;
+      const lo=THREE.MathUtils.degToRad(d.kind==="bend"?-5:-90),hi=THREE.MathUtils.degToRad(d.kind==="bend"?145:90);
+      const local=THREE.MathUtils.clamp((d.startLocal+d.accumulated)*sign,lo,hi)*sign;
+      d.targetBone.quaternion.copy(d.rest).multiply(new THREE.Quaternion().setFromAxisAngle(d.axisLocal,local));
+    } else {
+      const deltaAngle = (currentAngle - d.startAngle) * d.sign;
+      const dq = new THREE.Quaternion().setFromAxisAngle(d.axisLocal, deltaAngle);
+      d.targetBone.quaternion.copy(d.startQuat).multiply(dq);
+    }
     return;
   }
   // (ギズモのリングを掴んでいない場合、ドラッグでのボーン回転は行わない。
@@ -2533,10 +2616,11 @@ function onPointerUpPose(evt) {
     setRingHighlight(activeRingDrag.key, false);
     // ドラッグによって実際に回転が変化した場合のみUndo履歴に積む
     // (リングを掴んだだけで動かさなかった場合に無意味な履歴を残さないため)
-    if (!activeRingDrag.startQuat.equals(selectedBone.quaternion)) {
+    const target = activeRingDrag.targetBone;
+    if (!activeRingDrag.startQuat.equals(target.quaternion)) {
       pushUndo({
         type: "rotateBone",
-        boneName: selectedBone.name,
+        boneName: target.name,
         beforeQuat: activeRingDrag.startQuat.toArray(),
       });
     }
@@ -3951,6 +4035,7 @@ window.__fk = {
   easyAxisForView,
   getSideAxisWorld: () => SIDE_AXIS_WORLD.toArray(),
   pickGizmoRingAt,
+  getElbowRingTargets: () => activeGizmoRings("free").filter(r=>r.pair).map(r=>({axis:r.key,bone:r.targetBone.name,kind:r.kind})),
   isRingHitProxyVisible: (axisKey) => ringByAxisKey[axisKey].group.visible,
   getRingWorldPosition: (axisKey) => {
     if (!ringByAxisKey[axisKey] || !ringByAxisKey[axisKey].group.visible) return null;
