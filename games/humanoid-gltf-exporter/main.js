@@ -800,6 +800,40 @@ function recomputeHingeAndSideAxis(bonesList) {
     hingeAxisByBoneName[bend.name] = { key: "z", axis: new THREE.Vector3(0, 0, 1) };
     hingeAxisByBoneName[twist.name] = { key: "y", axis: new THREE.Vector3(0, 1, 0) };
   }
+  for (const b of bonesList) addSingleBoneElbow(b);
+}
+
+// ひねり用の補助ボーンが無い、ふつうの前腕ボーン(LeftForearm等)にも、
+// 「曲げる」(アームカール)と「ひねる」の2つの回転軸を用意する。
+// ・ひねる軸: 前腕の骨の向き(肘→手)。ボーンの現在の向きに付いて回る
+// ・曲げる軸: 前腕が体の前へ曲がる向きの軸(骨の向き×正面)。レスト姿勢を基準に固定し、
+//   ひねった後でも曲がる向きが変わらないようにする
+// 腕を下ろした姿勢のモデルでもTポーズのモデルでも、同じ求め方で正しい軸になる
+// (体の左右軸をそのまま使うと、Tポーズでは左右軸=腕の向きなので、ひねる軸になってしまう)
+function addSingleBoneElbow(b) {
+  if (elbowPairByName[b.name] || !/forearm|elbow/i.test(b.name) || /twist/i.test(b.name)) return;
+  const kids = b.children.filter((c) => c.isBone);
+  const end = kids.find((c) => /hand|wrist/i.test(c.name)) || kids[0];
+  if (!end) return;
+  const dir = end.getWorldPosition(new THREE.Vector3()).sub(b.getWorldPosition(new THREE.Vector3()));
+  if (dir.lengthSq() < 1e-10) return;
+  dir.normalize();
+  const forward = SIDE_AXIS_WORLD.clone().cross(new THREE.Vector3(0, 1, 0));
+  const bendWorld = dir.clone().cross(forward);
+  if (bendWorld.lengthSq() < 0.05) return; // 前腕が正面を向いている姿勢では決められない(従来の1軸のまま)
+  const inv = b.getWorldQuaternion(new THREE.Quaternion()).invert();
+  const twistAxis = dir.applyQuaternion(inv).normalize();
+  const bendAxis = bendWorld.normalize().applyQuaternion(inv).normalize();
+  const twistKey = snapToNearestAxis(twistAxis).key;
+  const rest = bendAxis.clone();
+  rest[twistKey] = 0; // リングの色(軸の名前)が、ひねる軸と重ならないようにする
+  const bendKey = snapToNearestAxis(rest).key;
+  elbowPairByName[b.name] = { bend: b, twist: b, single: true, bendAxis, twistAxis, bendKey, twistKey };
+  elbowRestByName[b.name] = b.quaternion.clone();
+}
+// 曲げる軸の、親ボーンから見た向き(レスト姿勢を基準に固定)
+function elbowBendAxisInParent(pair) {
+  return pair.bendAxis.clone().applyQuaternion(elbowRestByName[pair.bend.name]);
 }
 
 // ---------- 選択中のボーンを操作する3軸回転ギズモ(スマートフォン向け) ----------
@@ -847,6 +881,7 @@ const ringZ = makeRingPair(RING_COLOR.z);
 ringX.group.rotation.y = Math.PI / 2; // デフォルト(法線=ローカルZ)のトーラスを、法線がローカルXになるよう向ける
 ringY.group.rotation.x = Math.PI / 2; // 法線がローカルYになるよう向ける
 // ringZ はデフォルトのまま(法線=ローカルZ)
+const RING_BASE_QUAT = { x: ringX.group.quaternion.clone(), y: ringY.group.quaternion.clone(), z: ringZ.group.quaternion.clone() };
 const gizmoDot = new THREE.Mesh(
   new THREE.SphereGeometry(0.022, 10, 8),
   new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false })
@@ -922,6 +957,14 @@ function updateGizmoTransform() {
   selectionGizmo.visible = true;
   selectedBone.getWorldPosition(selectionGizmo.position);
   selectedBone.getWorldQuaternion(selectionGizmo.quaternion);
+  const pair = elbowPair(selectedBone);
+  if (pair && pair.single) {
+    // リングの面を、実際に回る軸に垂直に合わせる(曲げるリングは、ひねりの影響を受けない)
+    const zAxis = new THREE.Vector3(0, 0, 1);
+    const bendNow = elbowBendAxisInParent(pair).applyQuaternion(selectedBone.quaternion.clone().invert());
+    ringByAxisKey[pair.bendKey].group.quaternion.setFromUnitVectors(zAxis, bendNow.normalize());
+    ringByAxisKey[pair.twistKey].group.quaternion.setFromUnitVectors(zAxis, pair.twistAxis);
+  }
 }
 
 // 選択したボーンが肘・膝(ヒンジ関節)かどうかで、表示する軸の本数を切り替える。
@@ -932,13 +975,16 @@ function updateGizmoTransform() {
 function updateGizmoAxesForSelection() {
   const pair = elbowPair(selectedBone);
   const hinge = selectedBone ? hingeAxisByBoneName[selectedBone.name] : null;
+  const twistKey = pair && pair.single ? pair.twistKey : "y";
+  const bendKey = pair && pair.single ? pair.bendKey : "z";
   for (const key of ["x", "y", "z"]) {
     const ring = ringByAxisKey[key];
+    ring.group.quaternion.copy(RING_BASE_QUAT[key]);
     const isHingeAxis = hinge && hinge.key === key;
     const layer = pair || hinge ? 0 : LAYER_BY_AXIS_KEY[key];
-    ring.group.visible = pair ? key !== "x" : hinge ? isHingeAxis : !!selectedBone;
+    ring.group.visible = pair ? key === bendKey || key === twistKey : hinge ? isHingeAxis : !!selectedBone;
     // Different radii keep the two orthogonal rings easy to select on a phone.
-    ring.group.scale.setScalar(pair ? (key === "y" ? 0.78 : 1.12) : 1);
+    ring.group.scale.setScalar(pair ? (key === twistKey ? 0.78 : 1.12) : 1);
     // レイヤーは各メッシュ自身に設定する必要がある(Three.jsでは親Groupの
     // layersは子に自動で伝播しないため、グループにセットするだけでは
     // カメラ側のレイヤー制限が効かない)
@@ -955,6 +1001,13 @@ function updateGizmoAxesForSelection() {
 function activeGizmoRings(viewKey) {
   if (!selectedBone) return [];
   const pair = elbowPair(selectedBone);
+  if (pair && pair.single) {
+    const parentQ = pair.bend.parent.getWorldQuaternion(new THREE.Quaternion());
+    return [
+      { key: pair.bendKey, ring: ringByAxisKey[pair.bendKey], axisLocal: pair.bendAxis, axisWorld: elbowBendAxisInParent(pair).applyQuaternion(parentQ).normalize(), targetBone: pair.bend, pair, kind: "bend" },
+      { key: pair.twistKey, ring: ringByAxisKey[pair.twistKey], axisLocal: pair.twistAxis, targetBone: pair.twist, pair, kind: "twist" },
+    ];
+  }
   if (pair) return [
     { key: "z", ring: ringZ, axisLocal: ringLocalAxis("z"), targetBone: pair.bend, pair, kind: "bend" },
     { key: "y", ring: ringY, axisLocal: ringLocalAxis("y"), targetBone: pair.twist, pair, kind: "twist" },
@@ -2054,6 +2107,111 @@ function ensureHandMorphs() {
   return made;
 }
 
+// ---------- 指のボーンで握る・開く ----------
+// 手のシェイプキーが無く、指のボーンを持つモデルでは、1本のスライダー(0%=開く / 100%=握る)で
+// 両手の指のボーンをまとめて曲げる。値はボーンの回転そのものなので、「+◆」のポーズ記録・再生・
+// Undo・書き出しは、ほかのボーンと同じ仕組みでそのまま動く。
+// 曲げる軸は、読み込んだ直後のレスト姿勢で、指の向きと手のひらの向きから求める
+const FINGER_NAME = /index|middle|ring|pinky|little|finger/i;
+const FINGER_CURL_DEG = { 1: [100], 2: [84, 128], 3: [80, 100, 62] }; // 指のボーンの本数ごとの、100%のときの曲げ角度
+let fingerRig = []; // [{ bone, rest, axis(ボーンのローカル座標), max(ラジアン), thumb }]
+function buildFingerRig() {
+  fingerRig = [];
+  root.updateMatrixWorld(true);
+  const P = (b) => b.getWorldPosition(new THREE.Vector3());
+  const add = (bone, axisWorld, deg, thumb) => {
+    const axis = axisWorld.clone().applyQuaternion(bone.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
+    fingerRig.push({ bone, rest: bone.quaternion.clone(), axis, max: THREE.MathUtils.degToRad(deg), thumb });
+  };
+  const center = allBones.reduce((v, b) => v.add(P(b)), new THREE.Vector3()).multiplyScalar(1 / Math.max(1, allBones.length));
+  for (const hand of allBones) {
+    if (!/hand|wrist/i.test(hand.name) || HAND_FINGER_WORDS.test(hand.name)) continue;
+    const chains = [];
+    hand.traverse((o) => {
+      if (!o.isBone || o === hand) return;
+      const thumb = /thumb/i.test(o.name);
+      if (!thumb && !FINGER_NAME.test(o.name)) return;
+      const same = (n) => n && n.isBone && n !== hand && /thumb/i.test(n.name) === thumb && (thumb || FINGER_NAME.test(n.name)) && !/metacarpal/i.test(n.name);
+      if (/metacarpal/i.test(o.name) || same(o.parent)) return; // 指の付け根のボーンだけを起点にする
+      const chain = [o];
+      for (let n = o.children.find(same); n; n = n.children.find(same)) chain.push(n);
+      if (chain.length > 3) chain.length = 3; // 先端の目印だけのボーンは曲げない
+      chains.push({ thumb, chain });
+    });
+    const fingers = chains.filter((c) => !c.thumb);
+    if (fingers.length < 2) continue;
+    const H = P(hand), bases = fingers.map((c) => P(c.chain[0]));
+    const mid = bases.reduce((v, p) => v.add(p), new THREE.Vector3()).multiplyScalar(1 / bases.length);
+    const a = mid.clone().sub(H).normalize(); // 手首→指の付け根
+    let wide = new THREE.Vector3();
+    for (const p of bases) for (const q of bases) { const d = p.clone().sub(q); if (d.lengthSq() > wide.lengthSq()) wide = d; }
+    const n = a.clone().cross(wide).normalize(); // 手のひらの法線
+    if (n.lengthSq() < 0.5) continue;
+    const sx = Math.sign(H.x - center.x) || 1;
+    if (n.dot(new THREE.Vector3(-sx, -1, 0)) < 0) n.negate(); // 体の中心側・下を向く側が手のひら
+    const curl = a.clone().cross(n).normalize(); // +回転で、指が手のひら側へ曲がる
+    for (const c of fingers) c.chain.forEach((b, i) => add(b, curl, FINGER_CURL_DEG[c.chain.length][i], false));
+    for (const c of chains.filter((t) => t.thumb)) {
+      // 親指: 握った指の前へかぶせる
+      const T = P(c.chain[0]), tipDir = c.chain[1] ? P(c.chain[1]).sub(T).normalize() : a.clone();
+      const near = bases.reduce((m, p) => (p.distanceTo(T) < m.distanceTo(T) ? p : m), bases[0]);
+      const palm = near.distanceTo(H);
+      const across = mid.clone().sub(near).addScaledVector(a, -mid.clone().sub(near).dot(a)).normalize();
+      const aim1 = near.clone().addScaledVector(n, palm * 0.62).addScaledVector(a, -palm * 0.05).sub(T).normalize();
+      add(c.chain[0], tipDir.clone().cross(aim1), THREE.MathUtils.radToDeg(tipDir.angleTo(aim1)), true);
+      // 先の関節は、指を横切る向き(小指側)へ曲げる
+      const rest2 = tipDir.clone(), aim2 = across.clone().addScaledVector(a, 0.15).normalize();
+      const undo = new THREE.Quaternion().setFromUnitVectors(tipDir, aim1).invert();
+      const aim2Local = aim2.applyQuaternion(undo); // 付け根が曲がった後の向きを、レスト姿勢での向きに直す
+      const deg2 = Math.min(75, THREE.MathUtils.radToDeg(rest2.angleTo(aim2Local)));
+      c.chain.slice(1).forEach((b, i, l) => add(b, rest2.clone().cross(aim2Local), deg2 / l.length, true));
+    }
+  }
+}
+function setFingerCurl(v) {
+  for (const f of fingerRig) f.bone.quaternion.setFromAxisAngle(f.axis, f.max * v).premultiply(f.rest);
+}
+// 現在のポーズから、スライダーの値(0〜1)を逆算する
+function getFingerCurl() {
+  const list = fingerRig.filter((f) => !f.thumb);
+  if (list.length === 0) return 0;
+  let sum = 0;
+  for (const f of list) {
+    const q = f.rest.clone().invert().multiply(f.bone.quaternion);
+    const a = 2 * Math.atan2(f.axis.x * q.x + f.axis.y * q.y + f.axis.z * q.z, q.w);
+    sum += Math.atan2(Math.sin(a), Math.cos(a)) / f.max;
+  }
+  return THREE.MathUtils.clamp(sum / list.length, 0, 1);
+}
+let fingerDragBefore = null; // スライダーを動かし始める前のポーズ(Undo用)
+function syncFingerSlider() {
+  const inp = morphInputs.fingers;
+  if (!inp || fingerDragBefore) return;
+  const v = Math.round(getFingerCurl() * 100);
+  inp.range.value = String(v);
+  inp.out.textContent = `${v}%`;
+}
+function addFingerSlider() {
+  const row = document.createElement("div");
+  row.className = "mpHand";
+  row.innerHTML = `<div class="mpHandTop"><label for="finger_curl">指を握る</label><output></output></div>
+    <input type="range" id="finger_curl" min="0" max="100" step="1" value="0">
+    <div class="mpTicks"><span>開く 0%</span><span>握る 100%</span></div>`;
+  const range = row.querySelector("input"), out = row.querySelector("output");
+  range.addEventListener("input", () => {
+    if (!fingerDragBefore) fingerDragBefore = snapshotPose();
+    setFingerCurl(Number(range.value) / 100);
+    out.textContent = `${range.value}%`;
+  });
+  range.addEventListener("change", () => {
+    if (fingerDragBefore) pushUndo({ type: "pastePose", beforePose: fingerDragBefore });
+    fingerDragBefore = null;
+  });
+  morphInputs.fingers = { range, out };
+  morphSlidersEl.appendChild(row);
+  syncFingerSlider();
+}
+
 const MORPH_LABELS = { HandGrip: "握る", HandRelax: "リラックス" };
 let morphNames = [];
 const morphBtn = document.getElementById("morphBtn");
@@ -2124,8 +2282,11 @@ function refreshMorphUI() {
   const names = new Set();
   for (const m of morphMeshes()) for (const n of Object.keys(m.morphTargetDictionary)) names.add(n);
   morphNames = Array.from(names);
-  morphWrap.hidden = morphNames.length === 0;
-  if (morphNames.length === 0) setMorphPanelOpen(false);
+  fingerDragBefore = null;
+  fingerRig = [];
+  if (!morphNames.includes("HandGrip")) buildFingerRig(); // 手のシェイプキーがあるモデルは、従来どおりシェイプキーで握る
+  morphWrap.hidden = morphNames.length === 0 && fingerRig.length === 0;
+  if (morphWrap.hidden) setMorphPanelOpen(false);
   morphSlidersEl.innerHTML = "";
   for (const k of Object.keys(morphInputs)) delete morphInputs[k];
   handSingle = HAND_KEYS.every((k) => morphNames.includes(k));
@@ -2144,6 +2305,16 @@ function refreshMorphUI() {
     syncMorphSliders();
     return;
   }
+  let listEl = morphSlidersEl;
+  if (fingerRig.length > 0) {
+    addFingerSlider();
+    if (morphNames.length > 0) { // 表情などは折りたたんでおき、手元を見ながら指を動かせるようにする
+      listEl = document.createElement("details");
+      listEl.className = "mpMore";
+      listEl.innerHTML = "<summary>表情など</summary>";
+      morphSlidersEl.appendChild(listEl);
+    }
+  }
   for (const name of morphNames) {
     const row = document.createElement("div");
     row.className = "mpRow";
@@ -2153,7 +2324,7 @@ function refreshMorphUI() {
     const range = row.querySelector("input"), out = row.querySelector("output");
     range.addEventListener("input", () => setMorphWeights({ [name]: Number(range.value) / 100 }));
     morphInputs[name] = { range, out };
-    morphSlidersEl.appendChild(row);
+    listEl.appendChild(row);
   }
   syncMorphSliders();
 }
@@ -2175,6 +2346,12 @@ document.addEventListener("pointerup", (e) => {
 }, true);
 document.addEventListener("pointercancel", () => { outsideTapStart = null; }, true);
 document.getElementById("morphResetBtn").addEventListener("click", () => {
+  if (fingerRig.length > 0) { // 指のボーンで握るモデルでは、指だけを開く(表情などのシェイプキーは変えない)
+    pushUndo({ type: "pastePose", beforePose: snapshotPose() });
+    setFingerCurl(0);
+    syncFingerSlider();
+    return;
+  }
   setMorphWeights(Object.fromEntries(morphNames.map((n) => [n, 0])));
 });
 
@@ -2514,7 +2691,7 @@ function beginRingDrag(evt, ringHit, key) {
   const center = new THREE.Vector3();
   selectedBone.getWorldPosition(center);
   const target = ringHit.targetBone || selectedBone;
-  const axisWorld = ringHit.axisLocal.clone().applyQuaternion(target.getWorldQuaternion(new THREE.Quaternion())).normalize();
+  const axisWorld = ringHit.axisWorld || ringHit.axisLocal.clone().applyQuaternion(target.getWorldQuaternion(new THREE.Quaternion())).normalize();
   // 軸がカメラの手前側(視点側)を向いている場合、画面上で見える回転方向が
   // 逆になるため、角度の符号を反転してドラッグ方向と回転方向の体感を揃える
   const camForward = new THREE.Vector3();
@@ -2590,6 +2767,12 @@ function onPointerMovePose(evt) {
       }
       if (key !== d.viewKey) step=0;
       d.accumulated += step; d.prevAngle=currentAngle; d.prevX=evt.clientX;d.prevY=evt.clientY;d.viewKey=key;
+      if (d.pair.single) {
+        // 掴んだ時点の姿勢に対して、曲げる/ひねる分だけを足す(もう一方の回転はそのまま残る)
+        if (d.kind === "bend") d.targetBone.quaternion.setFromAxisAngle(elbowBendAxisInParent(d.pair), d.accumulated).multiply(d.startQuat);
+        else d.targetBone.quaternion.copy(d.startQuat).multiply(new THREE.Quaternion().setFromAxisAngle(d.axisLocal, d.accumulated));
+        return;
+      }
       const sign=d.kind==="bend"?d.pair.sign:1;
       const lo=THREE.MathUtils.degToRad(d.kind==="bend"?-5:-90),hi=THREE.MathUtils.degToRad(d.kind==="bend"?145:90);
       const local=THREE.MathUtils.clamp((d.startLocal+d.accumulated)*sign,lo,hi)*sign;
@@ -3910,6 +4093,7 @@ function render() {
   ikUpdateHandles();
   updateGizmoTransform();
   updateBoneDisplay();
+  if (!morphPanel.hidden) syncFingerSlider(); // 再生・コマ送り・Undoで変わった指の値をスライダーに映す
   controls.update();
 
   const canvasH = canvas.clientHeight || window.innerHeight;
@@ -4035,6 +4219,9 @@ window.__fk = {
   easyAxisForView,
   getSideAxisWorld: () => SIDE_AXIS_WORLD.toArray(),
   pickGizmoRingAt,
+  loadModelFromArrayBuffer: (buf) => new Promise((ok, ng) => new GLTFLoader().parse(buf, "", (g) => { try { loadModelFromGLTFScene(g.scene); ok(); } catch (e) { ng(e); } }, ng)),
+  setFingerCurl, getFingerCurl,
+  getFingerRigSize: () => fingerRig.length,
   getElbowRingTargets: () => activeGizmoRings("free").filter(r=>r.pair).map(r=>({axis:r.key,bone:r.targetBone.name,kind:r.kind})),
   isRingHitProxyVisible: (axisKey) => ringByAxisKey[axisKey].group.visible,
   getRingWorldPosition: (axisKey) => {
