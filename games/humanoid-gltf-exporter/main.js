@@ -354,6 +354,20 @@ updateGroundVisual();
 
 let groundBottomRel = null; // 「補正なしの最下部Y − modelTransform.position.y」(ドラッグ移動の制限に使う)
 const _gm = new THREE.Matrix4(), _gBind = new THREE.Matrix4();
+// スキンの影響度は、容量を減らすために0〜255(または0〜65535)の整数で入っているGLBもある(glTFのnormalized)。
+// その生の配列をそのまま使うと最下部が255倍ずれ、補正が毎フレーム行き来してモデルが点滅するため、
+// 0〜1の値に直した配列を使う(変換はジオメトリごとに1回だけ)
+const plainSkinCache = new WeakMap();
+function plainSkinArray(attr) {
+  if (!attr.normalized && !attr.isInterleavedBufferAttribute) return attr.array;
+  let out = plainSkinCache.get(attr);
+  if (!out) {
+    out = new Float32Array(attr.count * 4);
+    for (let i = 0; i < attr.count; i++) for (let k = 0; k < 4; k++) out[i * 4 + k] = attr.getComponent(i, k);
+    plainSkinCache.set(attr, out);
+  }
+  return out;
+}
 // 補正なし(groundAdjust無し)の状態での、モデル全体の最下部のワールドY。メッシュが無ければnull
 function computeModelBottomY() {
   modelTransform.updateMatrixWorld(true);
@@ -385,7 +399,7 @@ function computeModelBottomY() {
         const e = _gm.elements;
         rows[b * 4] = e[1]; rows[b * 4 + 1] = e[5]; rows[b * 4 + 2] = e[9]; rows[b * 4 + 3] = e[13];
       }
-      const si = g.attributes.skinIndex.array, sw = g.attributes.skinWeight.array;
+      const si = plainSkinArray(g.attributes.skinIndex), sw = plainSkinArray(g.attributes.skinWeight);
       for (let i = 0; i < n; i++) {
         let x = px(i), y = py(i), z = pz(i);
         for (const [mp, w, rel] of morphs) {
