@@ -27,7 +27,7 @@ import {
   CircleGeometry as Er,
   PerspectiveCamera as Ce,
 } from "three";
-import { loadGirl, loadPunch, createGirl, BODY } from "./girl.js?v=3";
+import { loadGirl, loadMotions, createGirl, BODY } from "./girl.js?v=4";
 
 const girlLoading = document.getElementById("loading");
 const girlTemplate = await loadGirl("girl.glb?v=1", (e) => {
@@ -37,12 +37,12 @@ const girlTemplate = await loadGirl("girl.glb?v=1", (e) => {
   girlLoading.textContent = "モデルを読み込めませんでした。通信を確認して、ページを開き直してください";
   throw e;
 });
-const girlPunch = await loadPunch("punch.json?v=1").catch((e) => {
+const girlMotions = await loadMotions("motions", 1).catch((e) => {
   girlLoading.textContent = "モーションを読み込めませんでした。通信を確認して、ページを開き直してください";
   throw e;
 });
-// 突きは punch.json を再生するので、空手ガールには構えの姿勢を渡す(当たり判定は元の人形のまま)
-const girlStance = (pose, attack, t, guard) => attack?.row === 1 && pose(t, null, 0, 0, guard);
+// 突きと蹴りは motions/*.json を再生するので、空手ガールには構えの姿勢を渡す(当たり判定は元の人形のまま)
+const girlStance = (pose, attack, t, guard) => attack && pose(t, null, 0, 0, guard);
 
 function Vc(i) {
   let t = document.createElement("canvas"),
@@ -1516,7 +1516,7 @@ var Gr = Jc(ve.doubleTap, (i) => ee?.dash(i)),
   Vr,
   Mh = new Ce(35, 1, 0.1, 60),
   Sh = [];
-var girlYou = createGirl(girlTemplate, girlPunch), // girl
+var girlYou = createGirl(girlTemplate, girlMotions), // girl
   girlCpu = null;
 fn.add(girlYou.root);
 function tg(i) {
@@ -1662,7 +1662,7 @@ function ig(i) {
         ((un = new Pe()),
         (un.rotation.y = Math.PI),
         (vh = sl(un, Sh)),
-        (girlCpu = createGirl(girlTemplate, girlPunch, { giColor: 13777737 })), // girl: CPUは元と同じ赤い道着
+        (girlCpu = createGirl(girlTemplate, girlMotions, { giColor: 13777737 })), // girl: CPUは元と同じ赤い道着
         un.add(girlCpu.root),
         (Vr = Gc(Ke)),
         Ke.add(un)),
