@@ -2114,14 +2114,15 @@ function ensureHandMorphs() {
 // 曲げる軸は、読み込んだ直後のレスト姿勢で、指の向きと手のひらの向きから求める
 const FINGER_NAME = /index|middle|ring|pinky|little|finger/i;
 const FINGER_CURL_DEG = { 1: [100], 2: [84, 128], 3: [80, 100, 62] }; // 指のボーンの本数ごとの、100%のときの曲げ角度
-let fingerRig = []; // [{ bone, rest, axis(ボーンのローカル座標), max(ラジアン), thumb }]
+let fingerRig = []; // [{ bone, rest, axis(ボーンのローカル座標), max(ラジアン), thumb, side("L"/"R") }]
 function buildFingerRig() {
   fingerRig = [];
   root.updateMatrixWorld(true);
   const P = (b) => b.getWorldPosition(new THREE.Vector3());
+  let side = "L";
   const add = (bone, axisWorld, deg, thumb) => {
     const axis = axisWorld.clone().applyQuaternion(bone.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
-    fingerRig.push({ bone, rest: bone.quaternion.clone(), axis, max: THREE.MathUtils.degToRad(deg), thumb });
+    fingerRig.push({ bone, rest: bone.quaternion.clone(), axis, max: THREE.MathUtils.degToRad(deg), thumb, side });
   };
   const center = allBones.reduce((v, b) => v.add(P(b)), new THREE.Vector3()).multiplyScalar(1 / Math.max(1, allBones.length));
   for (const hand of allBones) {
@@ -2147,6 +2148,7 @@ function buildFingerRig() {
     for (const p of bases) for (const q of bases) { const d = p.clone().sub(q); if (d.lengthSq() > wide.lengthSq()) wide = d; }
     const n = a.clone().cross(wide).normalize(); // 手のひらの法線
     if (n.lengthSq() < 0.5) continue;
+    side = H.clone().sub(center).dot(SIDE_AXIS_WORLD) >= 0 ? "L" : "R"; // キャラクターから見た左右
     const sx = Math.sign(H.x - center.x) || 1;
     if (n.dot(new THREE.Vector3(-sx, -1, 0)) < 0) n.negate(); // 体の中心側・下を向く側が手のひら
     const curl = a.clone().cross(n).normalize(); // +回転で、指が手のひら側へ曲がる
@@ -2168,12 +2170,13 @@ function buildFingerRig() {
     }
   }
 }
-function setFingerCurl(v) {
-  for (const f of fingerRig) f.bone.quaternion.setFromAxisAngle(f.axis, f.max * v).premultiply(f.rest);
+// side: "L"=左手だけ / "R"=右手だけ / 省略=両手
+function setFingerCurl(v, side) {
+  for (const f of fingerRig) if (!side || f.side === side) f.bone.quaternion.setFromAxisAngle(f.axis, f.max * v).premultiply(f.rest);
 }
-// 現在のポーズから、スライダーの値(0〜1)を逆算する
-function getFingerCurl() {
-  const list = fingerRig.filter((f) => !f.thumb);
+// 現在のポーズから、スライダーの値(0〜1)を逆算する(両手のときは左右の平均)
+function getFingerCurl(side) {
+  const list = fingerRig.filter((f) => !f.thumb && (!side || f.side === side));
   if (list.length === 0) return 0;
   let sum = 0;
   for (const f of list) {
@@ -2184,31 +2187,43 @@ function getFingerCurl() {
   return THREE.MathUtils.clamp(sum / list.length, 0, 1);
 }
 let fingerDragBefore = null; // スライダーを動かし始める前のポーズ(Undo用)
+let fingerDragRange = null; // いま動かしているスライダー(値を上書きしない)
+let fingerInputs = []; // [{ side, range, out }]
 function syncFingerSlider() {
-  const inp = morphInputs.fingers;
-  if (!inp || fingerDragBefore) return;
-  const v = Math.round(getFingerCurl() * 100);
-  inp.range.value = String(v);
-  inp.out.textContent = `${v}%`;
+  for (const inp of fingerInputs) {
+    if (inp.range === fingerDragRange) continue;
+    const v = String(Math.round(getFingerCurl(inp.side) * 100));
+    if (inp.range.value !== v) inp.range.value = v;
+    if (inp.out.textContent !== `${v}%`) inp.out.textContent = `${v}%`;
+  }
 }
-function addFingerSlider() {
-  const row = document.createElement("div");
-  row.className = "mpHand";
-  row.innerHTML = `<div class="mpHandTop"><label for="finger_curl">指を握る</label><output></output></div>
-    <input type="range" id="finger_curl" min="0" max="100" step="1" value="0">
-    <div class="mpTicks"><span>開く 0%</span><span>握る 100%</span></div>`;
-  const range = row.querySelector("input"), out = row.querySelector("output");
-  range.addEventListener("input", () => {
-    if (!fingerDragBefore) fingerDragBefore = snapshotPose();
-    setFingerCurl(Number(range.value) / 100);
-    out.textContent = `${range.value}%`;
-  });
-  range.addEventListener("change", () => {
-    if (fingerDragBefore) pushUndo({ type: "pastePose", beforePose: fingerDragBefore });
-    fingerDragBefore = null;
-  });
-  morphInputs.fingers = { range, out };
-  morphSlidersEl.appendChild(row);
+function addFingerSliders() {
+  const box = document.createElement("div");
+  box.className = "mpFingers";
+  box.innerHTML = `<div class="mpFingersHead"><span>指を握る</span><span>0% 開く 〜 100% 握る</span></div>`;
+  const sides = ["R", "L"].filter((sd) => fingerRig.some((f) => f.side === sd));
+  const rows = sides.length === 2 ? [["", "両手"], ["R", "右手"], ["L", "左手"]] : [["", "手"]];
+  for (const [side, label] of rows) {
+    const id = `finger_curl${side ? `_${side}` : ""}`;
+    const row = document.createElement("div");
+    row.className = "mpRow";
+    row.innerHTML = `<label for="${id}">${label}</label><input type="range" id="${id}" min="0" max="100" step="1" value="0"><output></output>`;
+    const range = row.querySelector("input"), out = row.querySelector("output");
+    range.addEventListener("input", () => {
+      if (!fingerDragBefore) fingerDragBefore = snapshotPose();
+      fingerDragRange = range;
+      setFingerCurl(Number(range.value) / 100, side);
+      out.textContent = `${range.value}%`;
+      syncFingerSlider(); // 両手⇔片手のスライダーを互いに合わせる
+    });
+    range.addEventListener("change", () => {
+      if (fingerDragBefore) pushUndo({ type: "pastePose", beforePose: fingerDragBefore });
+      fingerDragBefore = fingerDragRange = null;
+    });
+    fingerInputs.push({ side, range, out });
+    box.appendChild(row);
+  }
+  morphSlidersEl.appendChild(box);
   syncFingerSlider();
 }
 
@@ -2282,7 +2297,8 @@ function refreshMorphUI() {
   const names = new Set();
   for (const m of morphMeshes()) for (const n of Object.keys(m.morphTargetDictionary)) names.add(n);
   morphNames = Array.from(names);
-  fingerDragBefore = null;
+  fingerDragBefore = fingerDragRange = null;
+  fingerInputs = [];
   fingerRig = [];
   if (!morphNames.includes("HandGrip")) buildFingerRig(); // 手のシェイプキーがあるモデルは、従来どおりシェイプキーで握る
   morphWrap.hidden = morphNames.length === 0 && fingerRig.length === 0;
@@ -2307,7 +2323,7 @@ function refreshMorphUI() {
   }
   let listEl = morphSlidersEl;
   if (fingerRig.length > 0) {
-    addFingerSlider();
+    addFingerSliders();
     if (morphNames.length > 0) { // 表情などは折りたたんでおき、手元を見ながら指を動かせるようにする
       listEl = document.createElement("details");
       listEl.className = "mpMore";

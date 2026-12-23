@@ -418,6 +418,10 @@
     .mpHand input[type=range] { width: 100%; margin: 4px 0 0; accent-color: #4b9bff; touch-action: none; height: 32px; }
     .mpTicks { display: flex; justify-content: space-between; font-size: 11px; color: var(--sub); }
     .mpTicks span:nth-child(2) { text-align: center; }
+    .mpFingersHead { display: flex; align-items: baseline; justify-content: space-between; font-weight: 700; padding: 2px 0; }
+    .mpFingersHead span:last-child { font-size: 11px; font-weight: 400; color: var(--sub); }
+    .mpFingers .mpRow { grid-template-columns: 36px minmax(0, 1fr) 44px; }
+    .mpFingers .mpRow output { color: var(--gold); font-weight: 800; }
     .mpMore summary { padding: 8px 0 6px; color: var(--sub); font-weight: 700; cursor: pointer; touch-action: manipulation; }
     .mpRow { display: grid; grid-template-columns: 72px minmax(0, 1fr) 40px; align-items: center; gap: 8px; height: 36px; }
     .mpRow label { font-weight: 700; }
