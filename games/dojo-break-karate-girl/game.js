@@ -27,7 +27,7 @@ import {
   CircleGeometry as Er,
   PerspectiveCamera as Ce,
 } from "three";
-import { loadGirl, createGirl, BODY } from "./girl.js?v=2";
+import { loadGirl, loadPunch, createGirl, BODY } from "./girl.js?v=3";
 
 const girlLoading = document.getElementById("loading");
 const girlTemplate = await loadGirl("girl.glb?v=1", (e) => {
@@ -37,6 +37,12 @@ const girlTemplate = await loadGirl("girl.glb?v=1", (e) => {
   girlLoading.textContent = "モデルを読み込めませんでした。通信を確認して、ページを開き直してください";
   throw e;
 });
+const girlPunch = await loadPunch("punch.json?v=1").catch((e) => {
+  girlLoading.textContent = "モーションを読み込めませんでした。通信を確認して、ページを開き直してください";
+  throw e;
+});
+// 突きは punch.json を再生するので、空手ガールには構えの姿勢を渡す(当たり判定は元の人形のまま)
+const girlStance = (pose, attack, t, guard) => attack?.row === 1 && pose(t, null, 0, 0, guard);
 
 function Vc(i) {
   let t = document.createElement("canvas"),
@@ -1440,7 +1446,7 @@ function dh(i, t, e, n, s, r = !0) {
     (a("#ffcb82", 0, u, t, 2), a("#a85d3e", 0, u + 2, t, 1));
     for (let f = 0; f < 4; f++) a("#b57049", ((f + (h % 2) * 0.5) * t) / 3, u, 1, n * 0.16);
   }
-  r && l("#48243177", t / 2, s, n * 0.73 * BODY, n * 0.091 * BODY); // girl
+  // girl: 床の影は、体に付いて動くように Ps で描く(元は球のモードだけ背景に描いていた)
 }
 var ns = ["#ff664e", "#26dcff", "#ffcf3a"],
   ph = ["#c03932", "#006da6", "#ad650e"],
@@ -1464,7 +1470,7 @@ var ee = null,
   ll = 0,
   zr = 0,
   Ps = new oe(new Er(1, 24), new Tn({ color: 4727857, transparent: !0, opacity: 0.45, depthWrite: !1 }));
-Ps.visible = !1;
+// girl: 球のモードでも使う
 Ps.scale.set(0.73 * BODY, 0.091 * BODY, 1); // girl
 Ke.add(Ps);
 var kr = new B(),
@@ -1510,7 +1516,7 @@ var Gr = Jc(ve.doubleTap, (i) => ee?.dash(i)),
   Vr,
   Mh = new Ce(35, 1, 0.1, 60),
   Sh = [];
-var girlYou = createGirl(girlTemplate), // girl
+var girlYou = createGirl(girlTemplate, girlPunch), // girl
   girlCpu = null;
 fn.add(girlYou.root);
 function tg(i) {
@@ -1656,14 +1662,14 @@ function ig(i) {
         ((un = new Pe()),
         (un.rotation.y = Math.PI),
         (vh = sl(un, Sh)),
-        (girlCpu = createGirl(girlTemplate, { giColor: 13777737 })), // girl: CPUは元と同じ赤い道着
+        (girlCpu = createGirl(girlTemplate, girlPunch, { giColor: 13777737 })), // girl: CPUは元と同じ赤い道着
         un.add(girlCpu.root),
         (Vr = Gc(Ke)),
         Ke.add(un)),
       Eh()),
     un && (un.visible = Vr.root.visible = !!ee),
     (dt("bg").hidden = !!ee),
-    (Ps.visible = de && !ee),
+    (Ps.visible = !ee), // girl
     As.stop(),
     Gr(0, 0),
     (fn.rotation.y = 0),
@@ -1954,6 +1960,8 @@ function Ah(i) {
         tg(ae === "play" && Ne <= 0 ? t : 0),
         mh(ee.you, fn, rl, t),
         mh(ee.cpu, un, vh, t),
+        girlStance(rl, ee.you.attack, dn, ee.you.guard),
+        girlStance(vh, ee.cpu.attack, dn, ee.cpu.guard),
         girlYou.update(rl.rig, ee.you.attack, ae === "paused" || (ae === "play" && Ne > 0) ? 0 : t, {
           hurt: ee.you.hurt > 0 || !ee.you.hp,
         }),
@@ -1969,10 +1977,11 @@ function Ah(i) {
           ae === "paused" ? 0 : Ve || ae === "end" ? -1 : Ne > 0 ? 0 : t,
           de ? qn : null,
         ),
+        girlStance(rl, jt, dn, de ? qn : null),
         girlYou.update(rl.rig, jt, ae === "paused" || (ae === "play" && Ne > 0) ? 0 : t, {
           hurt: Ve > 0 || (ae === "end" && !ee),
         })),
-    de && Ps.position.set(fn.position.x, 0, -1),
+    ee || Ps.position.set((de ? fn.position.x : 0) + girlYou.slide, 0, -1), // girl
     ws.render(Ke, ee ? Mh : Br),
     cg());
 }
