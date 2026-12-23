@@ -27,8 +27,7 @@ import {
   CircleGeometry as Er,
   PerspectiveCamera as Ce,
 } from "three";
-import glassSound from "./glass-sound.js";
-import { loadGirl, createGirl } from "./girl.js";
+import { loadGirl, createGirl, BODY } from "./girl.js?v=2";
 
 const girlLoading = document.getElementById("loading");
 const girlTemplate = await loadGirl("girl.glb?v=1", (e) => {
@@ -532,7 +531,6 @@ function jc(i, t, e, n, s) {
     i.restore();
   }
 }
-var Fr = glassSound;
 var q0 = new Zi(0.197, 28, 18),
   Y0 = [16716603, 35839, 16756736],
   $0 = Y0.map(
@@ -561,20 +559,7 @@ var q0 = new Zi(0.197, 28, 18),
  }`,
       }),
   ),
-  th = (i) => new oe(q0, $0[i]),
-  el = new DataView(Fr.buffer, Fr.byteOffset, Fr.byteLength),
-  Ss;
-function eh(i) {
-  if (Ss) return;
-  Ss = i.createBuffer(1, el.getUint32(40, !0) / 2, el.getUint32(24, !0));
-  let t = Ss.getChannelData(0);
-  for (let e = 0; e < t.length; e++) t[e] = el.getInt16(44 + e * 2, !0) / 32768;
-}
-function nh(i) {
-  if (!i || !Ss) return;
-  let t = i.createBufferSource();
-  ((t.buffer = Ss), t.connect(i.destination), t.start());
-}
+  th = (i) => new oe(q0, $0[i]);
 function ih(i, t, e) {
   for (let n = 0; n < 29; n++) {
     let s = (Math.random() - 0.5) * 2.76 + (n % 6 === 0 ? Math.PI : 0),
@@ -1455,7 +1440,7 @@ function dh(i, t, e, n, s, r = !0) {
     (a("#ffcb82", 0, u, t, 2), a("#a85d3e", 0, u + 2, t, 1));
     for (let f = 0; f < 4; f++) a("#b57049", ((f + (h % 2) * 0.5) * t) / 3, u, 1, n * 0.16);
   }
-  r && l("#48243177", t / 2, s, n * 0.73, n * 0.091);
+  r && l("#48243177", t / 2, s, n * 0.73 * BODY, n * 0.091 * BODY); // girl
 }
 var ns = ["#ff664e", "#26dcff", "#ffcf3a"],
   ph = ["#c03932", "#006da6", "#ad650e"],
@@ -1480,7 +1465,7 @@ var ee = null,
   zr = 0,
   Ps = new oe(new Er(1, 24), new Tn({ color: 4727857, transparent: !0, opacity: 0.45, depthWrite: !1 }));
 Ps.visible = !1;
-Ps.scale.set(0.73, 0.091, 1);
+Ps.scale.set(0.73 * BODY, 0.091 * BODY, 1); // girl
 Ke.add(Ps);
 var kr = new B(),
   fn = new Pe(),
@@ -1601,7 +1586,7 @@ if (window.ResizeObserver) {
 wh();
 function Is() {
   (!window.AudioContext && !window.webkitAudioContext) ||
-    ((on ??= new (window.AudioContext || window.webkitAudioContext)()), on.resume(), eh(on));
+    ((on ??= new (window.AudioContext || window.webkitAudioContext)()), on.resume());
 }
 function $n(i, t, e, n) {
   if (!on || yi) return;
@@ -1860,8 +1845,10 @@ function lg(i) {
             (Hr += 100 + 10 * Math.min(10, es - 1)),
             (Ne = 0.057),
             (be = 0.68),
-            yi || nh(on),
-            $n(210, 42, 0.103, 0.34),
+            // girl: 球を割った音は、サンドバッグを叩いた音と同じ(元はガラスの割れる音)
+            $n(n.row === 1 ? 154 : 125, 42, 0.19, 0.52),
+            $n(420, 68, 0.065, 0.24),
+            yi || tl(on),
             ih(xi, n, ns))
           : (Ts--,
             (es = 0),
@@ -1973,8 +1960,8 @@ function Ah(i) {
         girlCpu.update(vh.rig, ee.cpu.attack, ae === "paused" || (ae === "play" && Ne > 0) ? 0 : t, {
           hurt: ee.cpu.hurt > 0 || !ee.cpu.hp,
         }),
-        Vr.ground(0, fn, cl),
-        Vr.ground(1, un, Sh))
+        Vr.ground(0, fn, girlYou.shadowFeet),
+        Vr.ground(1, un, girlCpu.shadowFeet))
       : (rl(
           ae === "ready" ? i / 1e3 : dn,
           jt,

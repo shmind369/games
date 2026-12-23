@@ -7,9 +7,10 @@ import * as THREE from "three";
 import { GLTFLoader } from "./vendor/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./vendor/utils/SkeletonUtils.js";
 
-const SCALE = 1.36; // モデル(m)→ゲームの単位。元の人形と頭の高さがそろう大きさ
-const HIP_LIFT = 0.035; // 脚が長いぶん、腰を少し上げる
-const ANKLE = 0.057; // 足首の高さの差(元の人形の足首 → このモデルの足首)
+export const BODY = 1.2; // 体の大きさ(1 = 元の人形と同じ)。輪・当たり判定の位置は変えない
+const SCALE = 1.36 * BODY; // モデル(m)→ゲームの単位。1.36で元の人形と頭の高さがそろう
+const HIP_LIFT = 0.035 * BODY; // 脚が長いぶん、腰を少し上げる
+const ANKLE = 0.057 * BODY; // 足首の高さの差(元の人形の足首 → このモデルの足首)
 const OUTLINE = 0.0024; // 輪郭線の太さ(m)
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -302,6 +303,8 @@ export function createGirl(template, { giColor = null } = {}) {
     .sub(bones.LeftUpperLeg.rp.clone().add(bones.RightUpperLeg.rp).multiplyScalar(0.5));
   const mix = (a, b, t) => Q().slerpQuaternions(a, b, t);
 
+  const shadowFeet = [{ foot: { position: V() } }, { foot: { position: V() } }]; // 床の影を置く足の位置
+
   // rig: 元の人形(pelvis, chest, head, limbs)。attack: { side, row, age } か null
   function update(rig, attack, dt, { hurt = false } = {}) {
     const age = attack?.age ?? 0;
@@ -313,20 +316,36 @@ export function createGirl(template, { giColor = null } = {}) {
       chestQ = rig.chest.quaternion,
       headQ = rig.head.quaternion;
 
-    // 目標(モデル空間)
+    // 目標(モデル空間)。体は BODY 倍にするが、打つ手足だけは元の人形と同じ所に当てる。
+    // そのぶん体全体を後ろへずらし、手足が伸びた形を保つ
     const goals = {};
-    for (const l of rig.limbs) {
+    const body = (v) => v.clone().multiplyScalar(BODY);
+    let back = 0;
+    if (attack) {
+      const l = rig.limbs.find((l) => l.s === -attack.side);
+      back = (1 - BODY) * (punch ? l.hand : l.foot).position.x * open;
+    }
+    for (const [i, l] of rig.limbs.entries()) {
       const footQ = l.foot.quaternion;
-      const hand = l.hand.position.clone();
-      const elbow = l.elbow.position.clone();
       const hitting = attack && l.s === -attack.side;
-      const up = 0.07 * (1 - (punch && attack ? strike : 0));
+      const foot = body(l.foot.position),
+        knee = body(l.knee.position),
+        hand = body(l.hand.position),
+        elbow = body(l.elbow.position);
+      for (const v of [foot, knee, hand, elbow]) v.x += back;
+      const up = 0.07 * BODY * (1 - (punch && attack ? strike : 0));
       hand.y += up;
       elbow.y += up;
+      if (hitting) {
+        const [end, mid, hit] = punch ? [hand, elbow, l.hand.position] : [foot, knee, l.foot.position];
+        mid.y += ((hit.y - end.y) * open) / 2;
+        end.lerp(hit, open);
+      }
+      shadowFeet[i].foot.position.copy(foot);
       goals[l.s] = {
-        foot: model(V(0, ANKLE, 0).applyQuaternion(footQ).add(l.foot.position)),
+        foot: model(V(0, ANKLE, 0).applyQuaternion(footQ).add(foot)),
         footQ,
-        knee: model(l.knee.position),
+        knee: model(knee),
         hand: model(hand),
         elbow: model(elbow),
         hitting,
@@ -334,7 +353,7 @@ export function createGirl(template, { giColor = null } = {}) {
     }
 
     // 体幹。腕や脚が届かないぶんは、腰を打つ方へ送る
-    const base = model(rig.pelvis.position).add(V(0, HIP_LIFT / SCALE, 0));
+    const base = model(body(rig.pelvis.position).add(V(back, 0, 0))).add(V(0, HIP_LIFT / SCALE, 0));
     const shift = V();
     const trunk = () => {
       bones.Root && turn(bones.Root, Q());
@@ -361,7 +380,12 @@ export function createGirl(template, { giColor = null } = {}) {
         c.a.p.copy(c.a.lp).applyQuaternion(c.a.parent.q).add(c.a.parent.p);
         const to = (punch ? g.hand : g.foot).clone().sub(c.a.p);
         const over = to.length() - (c.la + c.lb) * 0.985;
-        if (over <= 0) break;
+        if (over <= 0) {
+          // 蹴りは、近すぎると脚が曲がるので、腰を引いて伸ばす
+          if (!punch) shift.x += to.normalize().x * over * strike;
+          trunk();
+          break;
+        }
         to.normalize().multiplyScalar(over * strike);
         if (punch) to.y *= 0.4;
         shift.add(to);
@@ -434,5 +458,5 @@ export function createGirl(template, { giColor = null } = {}) {
 
     setFace(hurt ? "Pain" : strike > 0.3 ? "Shout" : "");
   }
-  return { root, update, bones, limbs };
+  return { root, update, bones, limbs, shadowFeet };
 }
