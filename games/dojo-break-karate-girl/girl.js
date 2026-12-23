@@ -3,6 +3,8 @@
 // 元のゲームは「手・足・ひじ・ひざの位置」と「骨盤・胸・頭の向き」を毎フレーム計算し、
 // 箱や円柱の人形で描いている。その人形は見えなくして当たり判定用に残し、
 // 同じ位置・向きになるように、このモデルのボーンを曲げる。
+//
+// 正拳突きだけは、モーションエディタで作った punch.json(左の突き)を再生する。右は左右反転。
 import * as THREE from "three";
 import { GLTFLoader } from "./vendor/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./vendor/utils/SkeletonUtils.js";
@@ -12,6 +14,12 @@ const SCALE = 1.36 * BODY; // モデル(m)→ゲームの単位。1.36で元の�
 const HIP_LIFT = 0.035 * BODY; // 脚が長いぶん、腰を少し上げる
 const ANKLE = 0.057 * BODY; // 足首の高さの差(元の人形の足首 → このモデルの足首)
 const OUTLINE = 0.0024; // 輪郭線の太さ(m)
+
+// 突きの時間(秒)。ゲームの判定は、ほぼ HIT_AT〜HIT_END の間に当たる
+const PUNCH_FRAME = 6; // punch.json で、腕が伸び切るキー
+const HIT_AT = 0.068; // 球に当たり始める時刻。ここで腕が伸び切る
+const HIT_END = 0.184; // ここまで伸ばしたまま。そのあとは punch.json の速さで戻る
+const AIM = { x: 1.1, y: 1.46 }; // こぶしを当てる所(ゲームの単位)。中段の輪に来た球の、手前の面
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const Q = () => new THREE.Quaternion();
@@ -57,7 +65,13 @@ function basis(dir, bend, out = Q()) {
   return out.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
 }
 
-export function createGirl(template, { giColor = null } = {}) {
+export async function loadPunch(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  return res.json();
+}
+
+export function createGirl(template, punchMotion, { giColor = null } = {}) {
   const root = cloneSkinned(template);
   root.scale.setScalar(SCALE);
   let face = null;
@@ -297,6 +311,113 @@ export function createGirl(template, { giColor = null } = {}) {
       face.morphTargetInfluences[i] = key === name ? 1 : 0;
   };
 
+  // ---- 正拳突き(punch.json) ----
+  const swinging = new Set(swings.flatMap((sim) => sim.links.map((k) => k.b)));
+  const solid = order.filter((b) => !swinging.has(b)); // 髪と帯は、ゆれの計算にまかせる
+  const posed = solid.filter((b) => b.node.name !== "Root" && !/Index|Middle|Ring|Little|Thumb/.test(b.node.name));
+  const swap = (name) => name.replace(/^(Left|Right)/, (m) => (m === "Left" ? "Right" : "Left"));
+
+  // 今の姿勢(ボーンのローカル回転と腰の位置)
+  const snapshot = () => ({ hips: bones.Hips.p.clone(), q: new Map(solid.map((b) => [b, b.node.quaternion.clone()])) });
+  // 姿勢 a → b の途中を、体に反映する。どちらにも無いボーンはそのまま
+  function applyPose(a, b, t, shiftX = 0) {
+    for (const bone of solid) {
+      const qa = a.q.get(bone),
+        qb = b.q.get(bone);
+      if (qa && qb) bone.node.quaternion.slerpQuaternions(qa, qb, t);
+      if (bone === bones.Hips) {
+        bone.p.lerpVectors(a.hips, b.hips, t);
+        bone.p.x += shiftX;
+        const inv = Q();
+        if (bone.parent) {
+          inv.copy(bone.parent.q).invert();
+          bone.node.position.copy(bone.p).sub(bone.parent.p).applyQuaternion(inv);
+          bone.q.copy(bone.parent.q).multiply(bone.node.quaternion);
+        }
+      } else if (bone.parent) placeLocal(bone, bone.node.quaternion);
+    }
+  }
+
+  // side: 1 = 画面の右を突く(右手)、-1 = 左を突く(punch.json のまま)
+  function punchKeys(side) {
+    return punchMotion.keyframes.map((key) => {
+      const world = new Map();
+      for (const b of order) {
+        const [x, y, z, w] = key.pose[b.node.name];
+        const q = Q().set(x, y, z, w).normalize();
+        world.set(b, b.parent ? world.get(b.parent).clone().multiply(q) : q);
+      }
+      const facing = (b) => {
+        if (side < 0) return world.get(b);
+        const from = bones[swap(b.node.name)];
+        const d = world.get(from).clone().multiply(from.rq.clone().invert());
+        return d.set(d.x, -d.y, -d.z, d.w).multiply(b.rq); // 左右の面で反転
+      };
+      const hips = V(...key.modelPosition);
+      hips.x *= -side;
+      return {
+        time: key.time,
+        hips: hips.add(bones.Hips.rp),
+        q: new Map(posed.map((b) => [b, (b.parent ? facing(b.parent).clone().invert() : Q()).multiply(facing(b))])),
+      };
+    });
+  }
+  const punches = {};
+  for (const side of [1, -1]) {
+    const keys = punchKeys(side);
+    const hit = keys.find((k) => Math.abs(k.time * punchMotion.fps - PUNCH_FRAME) < 0.01);
+    const arm = limbs[-side].arm;
+    applyPose(hit, hit, 0);
+    // こぶしが輪の高さで届くように、体を打つ方へ送る量と、腕を下げる角度を決める
+    const knuckle = bones[(side > 0 ? "Right" : "Left") + "Middle1"].p;
+    const reach = knuckle.clone().sub(arm.a.p);
+    const y = AIM.y / SCALE - arm.a.p.y;
+    const x = Math.sqrt(Math.max(0, reach.lengthSq() - reach.z ** 2 - y ** 2)) * side;
+    punches[side] = {
+      side,
+      keys,
+      hit: hit.time,
+      end: keys.at(-1).time,
+      shift: (AIM.x * side) / SCALE - (arm.a.p.x + x),
+      aim: Q().setFromUnitVectors(reach.clone().normalize(), V(x, y, reach.z).normalize()),
+    };
+  }
+
+  let punching = null; // 再生中の突き { ...punches[side], attack, age, from }
+  let fade = null; // 途中で切り替わった技を、なめらかにつなぐ { pose, left }
+  let last = null; // 前のフレームの姿勢
+  const FADE = 0.06;
+
+  // 構え(今の姿勢)の上に突きを重ねる。戻り値は、こぶしの伸び(0〜1)
+  function playPunch(dt) {
+    const p = punching;
+    p.age = p.attack ? p.attack.age : p.age + dt;
+    const t = p.age < HIT_AT ? (p.hit * p.age) / HIT_AT : p.hit + Math.max(0, p.age - HIT_END);
+    if (t >= p.end) {
+      punching = null;
+      return 0;
+    }
+    // 最初のキーは直前の姿勢、最後のキーは今の構えに置きかえて、横向きの構えからも自然につなぐ
+    const stance = snapshot();
+    const i = p.keys.findIndex((k) => k.time > t);
+    const a = p.keys[i - 1],
+      b = p.keys[i];
+    const lean = t < p.hit ? smoothstep(t, 0, p.hit) : 1 - smoothstep(t, p.hit, p.end);
+    const out = t < p.hit ? smoothstep(t, p.hit * 0.5, p.hit) : 1 - smoothstep(t, p.hit, p.hit + 0.133);
+    applyPose(
+      i === 1 ? p.from : a,
+      i === p.keys.length - 1 ? stance : b,
+      (t - a.time) / (b.time - a.time),
+      p.shift * lean,
+    );
+    const { arm, fist } = limbs[-p.side];
+    place(arm.a, Q().identity().slerp(p.aim, out).multiply(arm.a.q));
+    for (const c of [arm.b, arm.c, ...fist.map((f) => f.b)]) placeLocal(c, c.node.quaternion);
+    for (const [n, s] of [1, -1].entries())
+      shadowFeet[n].foot.position.copy(limbs[s].foot.p).multiplyScalar(SCALE).setY(Math.max(0, limbs[s].foot.p.y * SCALE - ANKLE));
+    return out;
+  }
+
   const model = (v) => V().copy(v).divideScalar(SCALE);
   const hipsOffset = bones.Hips.rp
     .clone()
@@ -306,12 +427,28 @@ export function createGirl(template, { giColor = null } = {}) {
   const shadowFeet = [{ foot: { position: V() } }, { foot: { position: V() } }]; // 床の影を置く足の位置
 
   // rig: 元の人形(pelvis, chest, head, limbs)。attack: { side, row, age } か null
-  function update(rig, attack, dt, { hurt = false } = {}) {
+  // 突き(row 1)のときは、rig には構えの姿勢を渡す(game.js の girlStance)
+  let lastAttack = null;
+  function update(rig, current, dt, { hurt = false } = {}) {
+    if (current !== lastAttack) {
+      if (current) {
+        // 前の突きの戻りの途中で次の技を出したときは、その姿勢からつなぐ
+        if (punching && current.row !== 1) fade = { pose: last, left: FADE };
+        punching = null;
+        if (current.row === 1 && last) punching = { ...punches[current.side], attack: current, age: 0, from: last };
+      } else if (punching) punching.attack = null; // 技の判定が終わっても、動きは最後まで続ける
+      lastAttack = current;
+    }
+    // 攻撃を受けて途中で止まった
+    if (punching && (hurt || (!punching.attack && punching.age < 0.25))) {
+      punching = null;
+      fade = { pose: last, left: FADE };
+    }
+    const attack = current?.row === 1 ? null : current; // 以下は構えと蹴り
     const age = attack?.age ?? 0;
     const env = (a, b, c, d) => smoothstep(age, a, b) * (1 - smoothstep(age, c, d));
     const strike = attack ? env(0.026, 0.081, 0.184, 0.281) : 0;
     const open = attack ? env(0.009, 0.071, 0.184, 0.329) : 0;
-    const punch = attack?.row === 1;
     const pelvisQ = rig.pelvis.quaternion,
       chestQ = rig.chest.quaternion,
       headQ = rig.head.quaternion;
@@ -323,7 +460,7 @@ export function createGirl(template, { giColor = null } = {}) {
     let back = 0;
     if (attack) {
       const l = rig.limbs.find((l) => l.s === -attack.side);
-      back = (1 - BODY) * (punch ? l.hand : l.foot).position.x * open;
+      back = (1 - BODY) * l.foot.position.x * open;
     }
     for (const [i, l] of rig.limbs.entries()) {
       const footQ = l.foot.quaternion;
@@ -333,13 +470,12 @@ export function createGirl(template, { giColor = null } = {}) {
         hand = body(l.hand.position),
         elbow = body(l.elbow.position);
       for (const v of [foot, knee, hand, elbow]) v.x += back;
-      const up = 0.07 * BODY * (1 - (punch && attack ? strike : 0));
+      const up = 0.07 * BODY;
       hand.y += up;
       elbow.y += up;
       if (hitting) {
-        const [end, mid, hit] = punch ? [hand, elbow, l.hand.position] : [foot, knee, l.foot.position];
-        mid.y += ((hit.y - end.y) * open) / 2;
-        end.lerp(hit, open);
+        knee.y += ((l.foot.position.y - foot.y) * open) / 2;
+        foot.lerp(l.foot.position, open);
       }
       shadowFeet[i].foot.position.copy(foot);
       goals[l.s] = {
@@ -376,18 +512,17 @@ export function createGirl(template, { giColor = null } = {}) {
       const g = goals[-attack.side],
         L = limbs[-attack.side];
       for (let i = 0; i < 3; i++) {
-        const c = punch ? L.arm : L.leg;
+        const c = L.leg;
         c.a.p.copy(c.a.lp).applyQuaternion(c.a.parent.q).add(c.a.parent.p);
-        const to = (punch ? g.hand : g.foot).clone().sub(c.a.p);
+        const to = g.foot.clone().sub(c.a.p);
         const over = to.length() - (c.la + c.lb) * 0.985;
         if (over <= 0) {
           // 蹴りは、近すぎると脚が曲がるので、腰を引いて伸ばす
-          if (!punch) shift.x += to.normalize().x * over * strike;
+          shift.x += to.normalize().x * over * strike;
           trunk();
           break;
         }
         to.normalize().multiplyScalar(over * strike);
-        if (punch) to.y *= 0.4;
         shift.add(to);
         shift.clampLength(0, 0.3);
         trunk();
@@ -399,7 +534,7 @@ export function createGirl(template, { giColor = null } = {}) {
     for (const s of [1, -1]) {
       const g = goals[s],
         c = limbs[s].leg;
-      if (g.hitting && !punch) continue;
+      if (g.hitting) continue;
       c.a.p.copy(c.a.lp).applyQuaternion(c.a.parent.q).add(c.a.parent.p);
       const max = (c.la + c.lb) * 0.985;
       const flat = Math.hypot(g.foot.x - c.a.p.x, g.foot.z - c.a.p.z);
@@ -408,7 +543,7 @@ export function createGirl(template, { giColor = null } = {}) {
         drop = Math.max(drop, h - Math.sqrt(Math.max(0, max * max - flat * flat)));
     }
     if (drop > 0) {
-      shift.y -= Math.min(drop, punch ? 0.13 : 0.05);
+      shift.y -= Math.min(drop, 0.05);
       trunk();
     }
     for (const s of [1, -1]) {
@@ -416,7 +551,7 @@ export function createGirl(template, { giColor = null } = {}) {
         L = limbs[s],
         c = L.leg;
       c.a.p.copy(c.a.lp).applyQuaternion(c.a.parent.q).add(c.a.parent.p);
-      if (!(g.hitting && !punch)) {
+      if (!g.hitting) {
         const max = (c.la + c.lb) * 0.985;
         const h = c.a.p.y - g.foot.y;
         const flat = Math.hypot(g.foot.x - c.a.p.x, g.foot.z - c.a.p.z);
@@ -434,17 +569,14 @@ export function createGirl(template, { giColor = null } = {}) {
       placeLocal(L.toe, L.toe.lq);
 
       const arm = L.arm;
-      if (!(punch && g.hitting)) {
-        // 構えた手は、ひじが曲がる所まで体へ引き寄せる(元の人形より腕が短いため)
-        const from = arm.a.p.copy(arm.a.lp).applyQuaternion(arm.a.parent.q).add(arm.a.parent.p);
-        const reach = (arm.la + arm.lb) * lerp(rig.sideways && s > 0 ? 0.88 : 0.74, 0.96, open);
-        g.hand.sub(from).clampLength(0, reach).add(from);
-      }
+      // 構えた手は、ひじが曲がる所まで体へ引き寄せる(元の人形より腕が短いため)
+      const from = arm.a.p.copy(arm.a.lp).applyQuaternion(arm.a.parent.q).add(arm.a.parent.p);
+      const reach = (arm.la + arm.lb) * lerp(rig.sideways && s > 0 ? 0.88 : 0.74, 0.96, open);
+      g.hand.sub(from).clampLength(0, reach).add(from);
       const end = solve(arm, g.hand, g.elbow);
       const dir = end.clone().sub(arm.b.p).normalize();
-      // 構えでは手のひらを内側・自分側へ、突きでは下へ向ける
+      // 手のひらを内側・自分側へ向ける
       const palm = V(-s, 0, -0.55).applyQuaternion(chestQ);
-      if (punch && g.hitting) palm.lerp(V(0, -1, 0), strike);
       const full = basis(dir, palm).multiply(arm.rbPalm);
       const rolled = mix(arm.b.q, full, 0.55); // ひねりを前腕と手首で分ける
       place(arm.b, rolled);
@@ -452,11 +584,23 @@ export function createGirl(template, { giColor = null } = {}) {
       for (const f of L.fist) placeLocal(f.b, f.q);
     }
 
+    const standX = bones.Hips.p.x;
+    const thrust = punching ? playPunch(dt) : 0;
+    if (fade) {
+      const k = clamp(fade.left / FADE, 0, 1);
+      applyPose(snapshot(), fade.pose, k * k * (3 - 2 * k));
+      if ((fade.left -= dt) <= 0) fade = null;
+    }
+    last = snapshot();
+    girl.slide = (bones.Hips.p.x - standX) * SCALE;
+
     yaw = rig.root.rotation.y;
     baseX = rig.root.position.x;
     for (const sim of swings) swing(sim, dt);
 
-    setFace(hurt ? "Pain" : strike > 0.3 ? "Shout" : "");
+    setFace(hurt ? "Pain" : Math.max(strike, thrust) > 0.3 ? "Shout" : "");
   }
-  return { root, update, bones, limbs, shadowFeet };
+  // slide: 突きで体が横へ動いた量(ゲームの単位)。床の影を合わせる
+  const girl = { root, update, bones, limbs, shadowFeet, slide: 0 };
+  return girl;
 }
