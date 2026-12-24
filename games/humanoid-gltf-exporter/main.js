@@ -1921,6 +1921,8 @@ function ensureHandMorphs() {
   if (meshes.some((m) => m.geometry.morphAttributes && m.geometry.morphAttributes.position && m.geometry.morphAttributes.position.length > 0)) return 0; // 別のシェイプキーがあるモデルは触らない
   const handBones = allBones.filter((b) => /hand/i.test(b.name) && !HAND_FINGER_WORDS.test(b.name) && !(b.parent && allBones.includes(b.parent) && /hand/i.test(b.parent.name)));
   if (handBones.length === 0) return 0;
+  // 両手とも指のボーンを持つモデルは、指のボーンで1本ずつ曲げる(buildFingerRig)ほうが正確なので、シェイプキーは作らない
+  if (handBones.every((hb) => { let c = 0; hb.traverse((o) => { if (o.isBone && o !== hb && FINGER_NAME.test(o.name)) c++; }); return c >= 4; })) return 0;
 
   const sk = meshes[0].skeleton;
   const bindPos = (bone) => {
@@ -2128,15 +2130,46 @@ function ensureHandMorphs() {
 // 曲げる軸は、読み込んだ直後のレスト姿勢で、指の向きと手のひらの向きから求める
 const FINGER_NAME = /index|middle|ring|pinky|little|finger/i;
 const FINGER_CURL_DEG = { 1: [100], 2: [84, 128], 3: [80, 100, 62] }; // 指のボーンの本数ごとの、100%のときの曲げ角度
-let fingerRig = []; // [{ bone, rest, axis(ボーンのローカル座標), max(ラジアン), thumb, side("L"/"R") }]
+const FINGER_CURL_FIST = [99, 112, 58]; // 親指にも3本のボーンがある手(指の骨がすべてそろった手)は、こぶしまで深く畳む
+let fingerRig = []; // [{ bone, rest, axis(ボーンのローカル座標), max(ラジアン), thumb, side("L"/"R"), ease(1=スライダーに比例。大きいほど後から曲がる) }]
 function buildFingerRig() {
   fingerRig = [];
   root.updateMatrixWorld(true);
   const P = (b) => b.getWorldPosition(new THREE.Vector3());
   let side = "L";
-  const add = (bone, axisWorld, deg, thumb) => {
+  const add = (bone, axisWorld, deg, thumb, ease = 1) => {
     const axis = axisWorld.clone().applyQuaternion(bone.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
-    fingerRig.push({ bone, rest: bone.quaternion.clone(), axis, max: THREE.MathUtils.degToRad(deg), thumb, side });
+    fingerRig.push({ bone, rest: bone.quaternion.clone(), axis, max: THREE.MathUtils.degToRad(deg), thumb, side, ease });
+  };
+  // 中手骨から3本のボーンがある親指: 握った人差し指と中指の中節の前へかぶさるように、3関節の角度を求める
+  const addLongThumb = (chain, fingerChains, curl, n) => {
+    const spots = [];
+    for (const ch of fingerChains) {
+      if (ch.length < 3) continue;
+      const p = ch.map(P), rot = (deg) => new THREE.Quaternion().setFromAxisAngle(curl, THREE.MathUtils.degToRad(deg)), [d1, d2] = FINGER_CURL_FIST;
+      const p2 = p[1].clone().sub(p[0]).applyQuaternion(rot(d1)).add(p[0]);
+      const p3 = p[2].clone().sub(p[1]).applyQuaternion(rot(d1 + d2)).add(p2);
+      spots.push({ d: p[0].distanceTo(P(chain[1])), at: p2.lerp(p3, 0.7) });
+    }
+    const q = chain.map(P), last = q[2].clone().sub(q[1]);
+    q.push(q[2].clone().addScaledVector(last, 0.75)); // 指先(ボーンの先端はGLBに残らないので、前の節の長さから見積もる)
+    if (spots.length < 2) return;
+    spots.sort((x, y) => x.d - y.d);
+    // 第1関節を人差し指の前に、指先を中指の前に置く。付け根側の2節は、外側(人差し指と反対側)へひじのように曲げて届かせる
+    const front = last.length() * 0.55;
+    const ip = spots[0].at.clone().addScaledVector(n, front), tip = spots[1].at.clone().addScaledVector(n, front * 0.85);
+    const len = [q[0].distanceTo(q[1]), q[1].distanceTo(q[2])], to = ip.clone().sub(q[0]);
+    const D = THREE.MathUtils.clamp(to.length(), Math.abs(len[0] - len[1]) + 1e-5, (len[0] + len[1]) * 0.999); to.normalize();
+    const out = spots[0].at.clone().sub(spots[1].at); out.addScaledVector(to, -out.dot(to)).normalize();
+    const along = (len[0] ** 2 + D ** 2 - len[1] ** 2) / (2 * D);
+    const mp = q[0].clone().addScaledVector(to, along).addScaledVector(out, Math.sqrt(Math.max(0, len[0] ** 2 - along ** 2)));
+    const ipAt = q[0].clone().addScaledVector(to, D), want = [mp.clone().sub(q[0]), ipAt.clone().sub(mp), tip.sub(ipAt)];
+    const total = new THREE.Quaternion(), turn = want.map((w, k) => { // 世界座標の向きを、親の関節が曲がった後の回転に直す
+      const now = q[k + 1].clone().sub(q[k]).applyQuaternion(total).normalize();
+      const next = new THREE.Quaternion().setFromUnitVectors(now, w.normalize()).multiply(total), t = total.clone().invert().multiply(next);
+      total.copy(next); return t;
+    });
+    turn.forEach((t, i) => { if (t.w < 0) t.set(-t.x, -t.y, -t.z, -t.w); const ax = new THREE.Vector3(t.x, t.y, t.z); if (ax.lengthSq() > 1e-10) add(chain[i], ax.normalize(), THREE.MathUtils.radToDeg(2 * Math.acos(Math.min(1, t.w))), true, [0.6, 0.6, 4][i]); }); // 先の関節は、ほかの指が閉じた後に曲げる(途中で人差し指をすり抜けない)
   };
   const center = allBones.reduce((v, b) => v.add(P(b)), new THREE.Vector3()).multiplyScalar(1 / Math.max(1, allBones.length));
   for (const hand of allBones) {
@@ -2164,10 +2197,18 @@ function buildFingerRig() {
     if (n.lengthSq() < 0.5) continue;
     side = H.clone().sub(center).dot(SIDE_AXIS_WORLD) >= 0 ? "L" : "R"; // キャラクターから見た左右
     const sx = Math.sign(H.x - center.x) || 1;
-    if (n.dot(new THREE.Vector3(-sx, -1, 0)) < 0) n.negate(); // 体の中心側・下を向く側が手のひら
+    const thumbs = chains.filter((t) => t.thumb);
+    if (thumbs.length) {
+      // 手のひらの向きは、指の向きと親指のある側から決まる(左手は a×親指側、右手はその逆)。手をどちらへ向けた姿勢でも正しい
+      const w = P(thumbs[0].chain[0]).sub(mid); w.addScaledVector(a, -w.dot(a));
+      const palmSide = a.clone().cross(w).multiplyScalar(side === "L" ? 1 : -1);
+      if (n.dot(palmSide) < 0) n.negate();
+    } else if (n.dot(new THREE.Vector3(-sx, -1, 0)) < 0) n.negate(); // 親指が無ければ、体の中心側・下を向く側を手のひらとする
     const curl = a.clone().cross(n).normalize(); // +回転で、指が手のひら側へ曲がる
-    for (const c of fingers) c.chain.forEach((b, i) => add(b, curl, FINGER_CURL_DEG[c.chain.length][i], false));
-    for (const c of chains.filter((t) => t.thumb)) {
+    const fist = thumbs.some((t) => t.chain.length === 3);
+    for (const c of fingers) c.chain.forEach((b, i) => add(b, curl, (fist && c.chain.length === 3 ? FINGER_CURL_FIST : FINGER_CURL_DEG[c.chain.length])[i], false));
+    for (const c of thumbs) {
+      if (c.chain.length === 3) { addLongThumb(c.chain, fingers.map((x) => x.chain), curl, n); continue; }
       // 親指: 握った指の前へかぶせる
       const T = P(c.chain[0]), tipDir = c.chain[1] ? P(c.chain[1]).sub(T).normalize() : a.clone();
       const near = bases.reduce((m, p) => (p.distanceTo(T) < m.distanceTo(T) ? p : m), bases[0]);
@@ -2186,7 +2227,7 @@ function buildFingerRig() {
 }
 // side: "L"=左手だけ / "R"=右手だけ / 省略=両手
 function setFingerCurl(v, side) {
-  for (const f of fingerRig) if (!side || f.side === side) f.bone.quaternion.setFromAxisAngle(f.axis, f.max * v).premultiply(f.rest);
+  for (const f of fingerRig) if (!side || f.side === side) f.bone.quaternion.setFromAxisAngle(f.axis, f.max * v ** f.ease).premultiply(f.rest);
 }
 // 現在のポーズから、スライダーの値(0〜1)を逆算する(両手のときは左右の平均)
 function getFingerCurl(side) {
