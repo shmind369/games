@@ -54,8 +54,9 @@ export async function createFighter({ scene, strike, cast, scale = 0.22, onHit }
     if (!res.ok) throw new Error(`${n}.json: ${res.status}`);
     return res.json();
   };
-  const [gltf, ...files] = await Promise.all([
+  const [gltf, idleFile, ...files] = await Promise.all([
     new GLTFLoader().loadAsync("./assets/karate_girl.glb"),
+    loadMotion("idle"),
     ...Object.values(MOVES).map((m) => loadMotion(m.file)),
   ]);
   const model = gltf.scene;
@@ -121,8 +122,8 @@ export async function createFighter({ scene, strike, cast, scale = 0.22, onHit }
       };
     });
   }
-  const snapshot = () => ({ hips: hipsAt.clone(), q: new Map(posed.map((b) => [b, b.quaternion.clone()])) });
   const hipsAt = V();
+  const snapshot = () => ({ hips: hipsAt.clone(), q: new Map(posed.map((b) => [b, b.quaternion.clone()])) });
   function applyPose(a, b, t) {
     for (const bone of posed) bone.quaternion.slerpQuaternions(a.q.get(bone), b.q.get(bone), t);
     hipsAt.lerpVectors(a.hips, b.hips, t);
@@ -174,8 +175,59 @@ export async function createFighter({ scene, strike, cast, scale = 0.22, onHit }
       aim: Q().setFromUnitVectors(a.arm.clone().normalize(), V(x, dy, a.arm.z).normalize()),
     };
   }
-  const stance = attacks.punchL.keys[0];
-  applyPose(stance, stance, 0);
+  // ---- 待機(motions/idle.json) ----
+  // 2つのキーの間を行き来する。0フレーム目は体が横を向き、足も床から浮いているので、
+  // 2つ目のキー(車を向いた構え)の向きと足の位置にそろえ、腰の上下と傾きだけを動かす
+  const idle = (() => {
+    const [k0, k1] = motionKeys(idleFile, false);
+    const legs = ["Left", "Right"].map((S) => ["UpperLeg", "LowerLeg", "Foot"].map((n) => bones[S + n]));
+    const at = (b) => b.getWorldPosition(V());
+    const look = (k) => {
+      applyPose(k, k, 0);
+      root.updateMatrixWorld(true);
+      return { hip: bones.Hips.getWorldQuaternion(Q()), feet: legs.map((l) => at(l[2])), footQ: legs.map((l) => l[2].getWorldQuaternion(Q())) };
+    };
+    const A = look(k0), B = look(k1);
+    const d = B.hip.clone().multiply(A.hip.clone().invert());
+    const yaw = Q().set(0, d.y, 0, d.w).normalize(); // k0 → k1 の体の向きの差
+    const mid = (o) => o.feet[0].clone().add(o.feet[1]).multiplyScalar(0.5);
+    const hips0 = k0.hips.clone().sub(mid(A)).applyQuaternion(yaw).add(mid(B)); // 足に対する腰の位置
+    const hipQ0 = k1.q.get(bones.Hips).clone().multiply(B.hip.clone().invert().multiply(yaw).multiply(A.hip));
+    const pose = (u) => { // u: 0 = k1 の姿勢、1 = k0 の姿勢
+      const hips = k1.hips.clone().lerp(hips0, u);
+      const q = new Map(k1.q);
+      for (const [b, v] of q) if (k0.q.has(b)) q.set(b, v.clone().slerp(k0.q.get(b), u));
+      q.set(bones.Hips, k1.q.get(bones.Hips).clone().slerp(hipQ0, u));
+      for (const l of legs) for (const b of l) q.set(b, k1.q.get(b).clone());
+      applyPose({ hips, q }, { hips, q }, 0);
+      for (const [n, [a, b, c]] of legs.entries()) { // 足首を床の同じ所に置いたまま、ひざを曲げる
+        root.updateMatrixWorld(true);
+        const pa = at(a), pb = at(b), pc = at(c), goal = B.feet[n];
+        const up = pa.clone().sub(pb), low = pc.clone().sub(pb), la = up.length(), lb = low.length();
+        const dist = Math.min(pa.distanceTo(goal), (la + lb) * 0.995);
+        const want = Math.acos(clamp((la * la + lb * lb - dist * dist) / (2 * la * lb), -1, 1));
+        turnLimb(b, Q().setFromAxisAngle(up.clone().cross(low).normalize(), want - up.angleTo(low)));
+        root.updateMatrixWorld(true);
+        turnLimb(a, Q().setFromUnitVectors(at(c).sub(pa).normalize(), goal.clone().sub(pa).normalize()));
+        root.updateMatrixWorld(true);
+        c.quaternion.copy(b.getWorldQuaternion(Q()).invert().multiply(B.footQ[n]));
+      }
+      return snapshot();
+    };
+    const N = 8, poses = Array.from({ length: N + 1 }, (_, i) => pose(i / N));
+    const down = idleFile.keyframes.at(-1).time, total = idleFile.durationSeconds;
+    let t = down;
+    return {
+      step(dt) { t = (t + dt) % total; },
+      // 今の姿勢を、キー2つぶん(a, b)と割合で返す
+      now() {
+        const w = t < down ? 1 - t / down : (t - down) / (total - down);
+        const u = w * w * (3 - 2 * w) * N, i = Math.min(N - 1, Math.floor(u));
+        return [poses[i], poses[i + 1], u - i];
+      },
+    };
+  })();
+  applyPose(...idle.now());
 
   // ---- 髪と帯のゆれ(長さはm) ----
   const headC = V();
@@ -306,10 +358,13 @@ export async function createFighter({ scene, strike, cast, scale = 0.22, onHit }
       const t = cur.age < HIT_AT ? (a.hit * cur.age) / HIT_AT : a.hit + Math.max(0, cur.age - HIT_END);
       if (t >= a.end) {
         cur = null; turn = 0; slide.set(0, 0, 0);
-        applyPose(stance, stance, 0);
+        applyPose(...idle.now());
       } else {
         const i = a.keys.findIndex((k) => k.time > t), k0 = a.keys[i - 1], k1 = a.keys[i];
-        applyPose(i === 1 ? from : k0, k1, (t - k0.time) / (k1.time - k0.time));
+        const f = (t - k0.time) / (k1.time - k0.time);
+        // 最初のキーは直前の姿勢、最後のキーは待機の姿勢に置きかえて、自然につなぐ
+        if (i === a.keys.length - 1) { applyPose(...idle.now()); applyPose(k0, snapshot(), f); }
+        else applyPose(i === 1 ? from : k0, k1, f);
         out = t < a.hit ? smoothstep(t, a.hit * 0.5, a.hit) : 1 - smoothstep(t, a.hit, a.hit + 0.133);
         const goal = (-a.side * Math.PI) / 2;
         if (t < a.hit) {
@@ -321,6 +376,9 @@ export async function createFighter({ scene, strike, cast, scale = 0.22, onHit }
         }
         turnLimb(a.limb, Q().slerp(aim.aim, out));
       }
+    } else {
+      idle.step(dt);
+      applyPose(...idle.now());
     }
     turner.rotation.y = turn;
     turner.position.copy(slide);

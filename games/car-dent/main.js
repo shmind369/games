@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "./vendor/loaders/GLTFLoader.js";
 import { OrbitControls } from "./vendor/controls/OrbitControls.js";
 import { MeshoptDecoder } from "./vendor/libs/meshopt_decoder.module.js";
-import { createFighter } from "./fighter.js?v=2";
+import { createFighter } from "./fighter.js?v=3";
 
 const canvas = document.getElementById("game");
 // 高解像度の画面(スマホ)ではアンチエイリアスを切り、解像度は負荷に応じて自動で上下させる(frame()内)
