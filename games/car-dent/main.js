@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "./vendor/loaders/GLTFLoader.js";
 import { OrbitControls } from "./vendor/controls/OrbitControls.js";
 import { MeshoptDecoder } from "./vendor/libs/meshopt_decoder.module.js";
-import { createFighter } from "./fighter.js";
+import { createFighter } from "./fighter.js?v=3";
 
 const canvas = document.getElementById("game");
 // 高解像度の画面(スマホ)ではアンチエイリアスを切り、解像度は負荷に応じて自動で上下させる(frame()内)
@@ -928,10 +928,9 @@ canvas.addEventListener("pointercancel", endPointer);
 let fighter = null;
 async function initFighter() {
   fighter = await createFighter({ scene, strike: strikeAt, cast: castTargets, scale: FIGHTER_SCALE });
-  // 立つ位置: 一番届かない攻撃でも車の側面に手足が届くように、車の側面(z=車体の幅の半分)から離れて立つ
+  // 車の側面(z=車体の幅の半分)から離れて立つ。技の間は、手足が車へ届くように体を前後へ送る(fighter.js)
   const side = carSize * 0.17;
-  const reach = Math.min(...Object.keys(fighter.anims).map((id) => fighter.measure(id).z));
-  fighter.root.position.set(FIGHTER_X, 0, side + reach - 0.035);
+  fighter.root.position.set(FIGHTER_X, 0, side + fighter.stand);
   const box = document.getElementById("attacks");
   for (const [id, a] of Object.entries(fighter.ATTACKS)) {
     const b = document.createElement("button");
@@ -939,24 +938,22 @@ async function initFighter() {
     b.addEventListener("click", () => fighter.play(id));
     box.appendChild(b);
   }
-  const sk = document.getElementById("skins");
-  for (const [id, label] of [["default", "元"], ["blue", "青"], ["green", "緑"], ["pink", "ピンク"], ["black", "黒"], ["white", "白"], ["purple", "紫"]]) {
-    const b = document.createElement("button");
-    b.type = "button"; b.textContent = label; if (id === "default") b.className = "on";
-    b.addEventListener("click", () => { fighter.setSkin(id); for (const x of sk.querySelectorAll("button")) x.classList.toggle("on", x === b); });
-    sk.appendChild(b);
-  }
-  const ey = document.getElementById("eyes");
-  for (const [id, label] of [["default", "元"], ["blue", "青"], ["red", "赤"], ["brown", "茶"], ["grey", "灰眉"], ["brown2", "茶つり"], ["blue2", "青ぱち"], ["angry", "怒り"], ["purple", "紫"]]) {
-    const b = document.createElement("button");
-    b.type = "button"; b.textContent = label; if (id === "default") b.className = "on";
-    b.addEventListener("click", async () => { for (const x of ey.querySelectorAll("button")) x.classList.toggle("on", x === b); await fighter.setEyes(id); });
-    ey.appendChild(b);
-  }
+  // 1つだけ選べるボタンの列
+  const choices = (id, list, pick) => {
+    const row = document.getElementById(id);
+    for (const [i, [label, value]] of list.entries()) {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = label; b.classList.toggle("on", i === 0);
+      b.addEventListener("click", () => { pick(value); for (const x of row.querySelectorAll("button")) x.classList.toggle("on", x === b); });
+      row.appendChild(b);
+    }
+  };
+  choices("skins", [["白", 0xffffff], ["赤", 0xd23a39], ["青", 0x3f6fd6], ["緑", 0x3f9a5a], ["ピンク", 0xf28fb4], ["紫", 0x8a5cc8], ["黒", 0x3a3d48]], fighter.setGiColor);
+  choices("faces", [["ふつう", ""], ["集中", "Focus"], ["笑顔", "Smile"], ["驚き", "Surprise"]], fighter.setMood);
   window.__dent.fighter = fighter;
-  setupMove(reach - 0.035);
+  setupMove(fighter.stand);
   // 車とキャラの両方が見える位置にカメラを置き直す
-  controls.target.set(0.0, 0.14, 0.2);
+  controls.target.set(0.0, camera.aspect < 1 ? 0.09 : 0.14, camera.aspect < 1 ? 0.29 : 0.2);
   camera.position.copy(controls.target).add(new THREE.Vector3(0.95, 0.4, 0.55).normalize().multiplyScalar(carSize * (camera.aspect < 1 ? 1.25 : 1.0)));
   controls.update();
 }
@@ -1007,7 +1004,7 @@ function stepMove(dt) {
     const o = [p.x - B.min.x, B.max.x - p.x, p.z - B.min.z, B.max.z - p.z], i = o.indexOf(Math.min(...o));
     dx = [-1, 1, 0, 0][i]; dz = [0, 0, -1, 1][i]; d = 0;
   } else { dx /= d; dz /= d; }
-  const dmax = moveGap + carSize * 0.12; // 離れすぎると攻撃が届かないので、車のまわりの帯の中だけ動ける
+  const dmax = moveGap + carSize * 0.07; // 離れすぎると攻撃が届かないので、車のまわりの帯の中だけ動ける
   const dd = Math.min(dmax, Math.max(moveGap, d));
   if (dd !== d) { p.x = cx + dx * dd; p.z = cz + dz * dd; }
   // カメラも一緒についていく
