@@ -1,0 +1,703 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <title>2人用モーションエディタ</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <style>
+    /* ============ デザイン基調 ============
+       深いネイビーの背景に、面取り(チャンファー)した金属調のボタンと、役割ごとの
+       ネオンの縁取り(青=ポーズ/コピー、赤=キーフレーム/削除、金=選択中)で統一する。
+       アイコンは絵文字をやめ、同じ線幅のSVGに揃えた。操作や配置は従来のまま。 */
+    :root {
+      --bg0: #04070d; --bg1: #0a1020; --bg2: #101a30;
+      --hair: rgba(130, 165, 255, 0.16);
+      --ink: #e9eefb; --sub: #93a1bd; --gold: #ffcf4a;
+      --font: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+    }
+    html, body {
+      margin: 0;
+      height: 100%;
+      height: 100svh;
+      overflow: hidden;
+      overscroll-behavior: none;
+      background: var(--bg0);
+      font-family: var(--font);
+      color: var(--ink);
+      -webkit-text-size-adjust: 100%;
+      -webkit-font-smoothing: antialiased;
+    }
+    canvas { display: block; touch-action: none; }
+
+    /* ---------- モバイルでのテキスト選択/コンテキストメニュー抑制 ----------
+       スマートフォンのSafari/Chromeで、タイムラインや3Dビューをドラッグ操作
+       している最中に、ブラウザ標準のテキスト選択(「コピー」「Googleで検索」
+       等のメニュー)や長押しのコールアウトメニューが表示されてしまう問題を
+       防ぐため、アプリのUI全体をuser-select:noneにする。
+       ただし、実際に文字入力する要素(input/textarea。今回は
+       #animNameInputのみ)は対象から除外し、通常のテキスト選択・コピー
+       操作を維持する */
+    #appRoot, #appRoot * {
+      -webkit-user-select: none;
+      -moz-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none; /* iOS Safariの長押しコールアウト(コピー等)を抑制 */
+    }
+    #appRoot input,
+    #appRoot textarea {
+      -webkit-user-select: text;
+      -moz-user-select: text;
+      user-select: text;
+      -webkit-touch-callout: default;
+    }
+
+    /* ---------- SVGアイコン ---------- */
+    .ic { width: 22px; height: 22px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; position: relative; z-index: 2; pointer-events: none; }
+    .ic.sm { width: 18px; height: 18px; }
+
+    /* ---------- 面取りボタン(.cut) ----------
+       clip-pathで角を落とした金属調のボタン。縁取りはbackground、面は::before、
+       光沢は::afterで重ねる。ネオンのにじみ(glow)はclip-pathで切られてしまうため、
+       外側のラッパー(.cw)にdrop-shadowを付けている。
+       色は .v-* の変数で切り替える(ラッパーに付けると中のボタンへ継承される) */
+    .cw {
+      --edge1: #94a1bd; --edge2: #3b4560; --face1: #2c3650; --face2: #131a2b; --btn-ink: #e6ecf8; --glow: rgba(140,165,215,0.22);
+      display: inline-flex;
+      filter: drop-shadow(0 0 5px var(--glow)) drop-shadow(0 2px 3px rgba(0,0,0,0.55));
+      transition: filter 0.15s;
+    }
+    .cw.v-red  { --edge1: #ff8b78; --edge2: #b3271f; --face1: #5e1b20; --face2: #2a0a0f; --btn-ink: #ffdcd6; --glow: rgba(255,72,52,0.55); }
+    .cw.v-blue { --edge1: #86d6ff; --edge2: #2b6fd8; --face1: #17385f; --face2: #0b1a33; --btn-ink: #d4ecff; --glow: rgba(70,160,255,0.5); }
+    .cw.v-gold { --edge1: #ffe58f; --edge2: #c98f1c; --face1: #3d2e0c; --face2: #1c1405; --btn-ink: #ffd96a; --glow: rgba(255,200,70,0.55); }
+    .cut {
+      --c: 8px;
+      -webkit-appearance: none; appearance: none;
+      position: relative;
+      isolation: isolate;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      box-sizing: border-box;
+      min-width: 44px;
+      min-height: 40px;
+      padding: 0 10px;
+      border: 0;
+      color: var(--btn-ink);
+      font: 700 13px/1 var(--font);
+      letter-spacing: 0.02em;
+      background: linear-gradient(160deg, var(--edge1), var(--edge2));
+      clip-path: polygon(var(--c) 0, calc(100% - var(--c)) 0, 100% var(--c), 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, var(--c) 100%, 0 calc(100% - var(--c)), 0 var(--c));
+      touch-action: manipulation;
+      cursor: pointer;
+    }
+    .cut::before, .cut::after { content: ""; position: absolute; inset: 1.5px; z-index: 0; pointer-events: none;
+      clip-path: polygon(calc(var(--c) - 1px) 0, calc(100% - var(--c) + 1px) 0, 100% calc(var(--c) - 1px), 100% calc(100% - var(--c) + 1px), calc(100% - var(--c) + 1px) 100%, calc(var(--c) - 1px) 100%, 0 calc(100% - var(--c) + 1px), 0 calc(var(--c) - 1px)); }
+    .cut::before { background: linear-gradient(180deg, var(--face1), var(--face2)); }
+    .cut::after  { background: linear-gradient(180deg, rgba(255,255,255,0.20), rgba(255,255,255,0.03) 46%, rgba(0,0,0,0) 47%); z-index: 1; }
+    .cut > * { position: relative; z-index: 2; }
+    .cut:active { transform: translateY(1px) scale(0.97); }
+    .cut:disabled { opacity: 0.36; filter: grayscale(0.5); cursor: default; }
+    .cut:disabled:active { transform: none; }
+    .cw:has(> .cut:disabled) { --glow: rgba(0,0,0,0); }
+
+    /* ---------- 全体レイアウト ----------
+       3Dビュー領域とタイムライン領域を、z-indexの重ね合わせではなく
+       実際のドキュメントフロー(flex column)で完全に分離する。
+       これにより、お互いの領域は物理的に重ならず、タッチイベントも
+       それぞれ別のDOM要素にのみ送られる */
+    #appRoot {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      height: 100svh;
+    }
+    #viewportArea {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: hidden;
+    }
+    #viewportArea canvas#game {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    #hud {
+      position: absolute;
+      top: max(10px, env(safe-area-inset-top));
+      left: 10px;
+      right: 10px;
+      z-index: 10;
+      display: flex;
+      justify-content: flex-end;
+      align-items: flex-start;
+      gap: 8px;
+      pointer-events: none;
+    }
+    #hudRight {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      pointer-events: auto;
+    }
+    /* 「選択中のボーン」表示は、タイムラインドックのボーン選択(boneSelect)が
+       同じ情報を常に示しているため、3Dビューを覆わないよう非表示にしている
+       (main.jsが更新するselectedBoneLabel要素自体は互換のため残す) */
+    #boneInfo { display: none; }
+
+    /* 右上のボタン(レイアウト切替・ファイルメニュー) */
+    .hudBtn { width: 46px; height: 46px; min-height: 46px; padding: 0; --c: 9px; }
+    .hudBtn .ic { width: 23px; height: 23px; }
+    .cw:has(> .hudBtn.active) { --edge1: #ffe58f; --edge2: #c98f1c; --face1: #3d2e0c; --face2: #1c1405; --btn-ink: #ffd96a; --glow: rgba(255,200,70,0.6); }
+
+    /* ファイルメニュー: モデルの読み込み・書き出し、モーションの読み込み・書き出しを
+       すべて右上のボタン1つにまとめた。開くと操作を選べ、メニューの外をタップすると
+       閉じる。普段は非表示にして3Dビューを覆わない */
+    #fileMenu {
+      position: absolute;
+      top: max(66px, calc(env(safe-area-inset-top) + 58px));
+      right: 10px;
+      width: min(86%, 300px);
+      z-index: 10;
+      display: none;
+      flex-direction: column;
+      gap: 7px;
+      background: linear-gradient(180deg, rgba(20,30,52,0.96), rgba(9,14,28,0.97));
+      border: 1px solid var(--hair);
+      border-radius: 16px;
+      padding: 12px;
+      pointer-events: auto;
+      font-size: 12px;
+      box-shadow: 0 14px 34px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.07);
+      -webkit-backdrop-filter: blur(10px);
+      backdrop-filter: blur(10px);
+    }
+    #fileMenu.open { display: flex; }
+    #settingsMenu {
+      position: absolute;
+      top: max(66px, calc(env(safe-area-inset-top) + 58px));
+      right: 10px;
+      width: min(86%, 300px);
+      z-index: 10;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      background: linear-gradient(180deg, rgba(20,30,52,0.96), rgba(9,14,28,0.97));
+      border: 1px solid var(--hair);
+      border-radius: 16px;
+      padding: 12px;
+      font-size: 12px;
+      box-shadow: 0 14px 34px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.07);
+      -webkit-backdrop-filter: blur(10px);
+      backdrop-filter: blur(10px);
+    }
+    #settingsMenu.open { display: flex; }
+    #ikMenu {
+      position: absolute;
+      top: max(66px, calc(env(safe-area-inset-top) + 58px));
+      right: 10px;
+      width: min(90%, 320px);
+      z-index: 10;
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      background: linear-gradient(180deg, rgba(20,30,52,0.96), rgba(9,14,28,0.97));
+      border: 1px solid var(--hair);
+      border-radius: 16px;
+      padding: 12px;
+      font-size: 12px;
+      box-shadow: 0 14px 34px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.07);
+      -webkit-backdrop-filter: blur(10px);
+      backdrop-filter: blur(10px);
+    }
+    #ikMenu.open { display: flex; }
+    #ikMenu .menuSection { margin-top: 4px; display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--gold); font-size: 11px; letter-spacing: 0.14em; }
+    #ikMenu .menuSection::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(255,207,74,0.4), transparent); }
+    .ikSeg { display: flex; flex: 0 0 auto; border: 1px solid rgba(134,170,255,0.35); border-radius: 10px; overflow: hidden; }
+    .ikSeg button { min-width: 64px; height: 36px; border: 0; background: #0d1426; color: var(--sub); font: 700 11px/1 var(--font); letter-spacing: 0.04em; padding: 0 8px; }
+    .ikSeg button + button { border-left: 1px solid rgba(134,170,255,0.25); }
+    .ikSeg button.on { background: linear-gradient(180deg, #ffd25a, #c98f1c); color: #1c1405; }
+    .ikSeg button:disabled { opacity: 0.35; }
+    #ikMenu .setRow input[type=number] { width: 76px; height: 36px; box-sizing: border-box; padding: 0 8px; border-radius: 8px; border: 1px solid rgba(134,170,255,0.35); background: #0d1426; color: var(--ink); font: 700 14px/1 var(--font); text-align: right; }
+    #ikMenu { max-height: calc(100% - 90px); overflow-y: auto; }
+    .ikHint { font-size: 10px; color: var(--sub); line-height: 1.5; }
+    .ikHudBtn span { font: 800 15px/1 var(--font); letter-spacing: 0.04em; }
+    .cw:has(> .ikHudBtn[aria-pressed="true"]) { --edge1: #ffe58f; --edge2: #c98f1c; --face1: #3d2e0c; --face2: #1c1405; --btn-ink: #ffd96a; --glow: rgba(255,200,70,0.6); }
+    #settingsMenu .menuSection { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--gold); font-size: 11px; letter-spacing: 0.14em; }
+    #settingsMenu .menuSection::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(255,207,74,0.4), transparent); }
+    .setRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; color: var(--ink); font-weight: 700; }
+    .setRow small { display: block; font-weight: 500; font-size: 10px; color: var(--sub); margin-top: 2px; }
+    .setRow input[type=number] { width: 76px; height: 36px; box-sizing: border-box; padding: 0 8px; border-radius: 8px; border: 1px solid rgba(134,170,255,0.35); background: #0d1426; color: var(--ink); font: 700 14px/1 var(--font); text-align: right; }
+    .switch { -webkit-appearance: none; appearance: none; flex: 0 0 auto; width: 46px; height: 26px; border-radius: 13px; background: #2a3550; position: relative; transition: background 0.15s; border: 1px solid rgba(255,255,255,0.15); margin: 0; }
+    .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #c9d4ec; transition: transform 0.15s; }
+    .switch:checked { background: linear-gradient(180deg, #4b9bff, #1d63e8); }
+    .switch:checked::after { transform: translateX(20px); background: #fff; }
+    #fileMenu .menuSection { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--gold); font-size: 11px; margin-top: 6px; letter-spacing: 0.14em; }
+    #fileMenu .menuSection::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(255,207,74,0.4), transparent); }
+    #fileMenu .menuSection:first-child { margin-top: 0; }
+    #fileMenu .menuRow { display: flex; gap: 6px; align-items: stretch; }
+    #fileMenu input[type="text"], #fileMenu select {
+      font: inherit;
+      font-size: 13px;
+      flex: 1 1 auto;
+      min-width: 0;
+      background: #0b1324;
+      color: var(--ink);
+      border: 1px solid var(--hair);
+      border-radius: 9px;
+      padding: 9px 11px;
+      box-shadow: inset 0 1px 3px rgba(0,0,0,0.5);
+      touch-action: manipulation;
+    }
+    #fileMenu .cw { display: flex; }
+    #fileMenu .cw.grow { flex: 1 1 auto; }
+    #fileMenu .menuBtn { width: 100%; justify-content: flex-start; padding: 0 12px; min-height: 42px; --c: 7px; font-weight: 600; }
+    #fileMenu .menuRow .cw { flex: 0 0 auto; }
+    #fileMenu .menuRow .menuBtn { justify-content: center; }
+
+    /* ボーン選択とPOSE/MOVE切替は、以前は3Dビュー左上に重ねていたが、
+       TOPビューの作業領域を覆ってしまうため、タイムラインドックの
+       読み出し行(Frame表示とTime表示の間)へ移した */
+    #poseBar { min-width: 0; display: flex; align-items: center; }
+    .selBox {
+      position: relative;
+      flex: 1 1 auto;
+      min-width: 0;
+      height: 40px;
+      --c: 8px;
+      background: linear-gradient(160deg, #7e8aa6, #333c54);
+      clip-path: polygon(var(--c) 0, calc(100% - var(--c)) 0, 100% var(--c), 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, var(--c) 100%, 0 calc(100% - var(--c)), 0 var(--c));
+    }
+    .selBox::before { content: ""; position: absolute; inset: 1.5px; background: linear-gradient(180deg, #1d2740, #0d1426);
+      clip-path: polygon(calc(var(--c) - 1px) 0, calc(100% - var(--c) + 1px) 0, 100% calc(var(--c) - 1px), 100% calc(100% - var(--c) + 1px), calc(100% - var(--c) + 1px) 100%, calc(var(--c) - 1px) 100%, 0 calc(100% - var(--c) + 1px), 0 calc(var(--c) - 1px)); }
+    .selBox select {
+      -webkit-appearance: none; appearance: none;
+      position: relative; z-index: 1;
+      width: 100%; height: 100%;
+      box-sizing: border-box;
+      padding: 0 24px 0 10px;
+      border: 0;
+      background: transparent;
+      color: var(--ink);
+      font: 600 13px/1 var(--font);
+      text-overflow: ellipsis;
+      touch-action: manipulation;
+    }
+    .selBox .chev { position: absolute; right: 6px; top: 50%; width: 16px; height: 16px; margin-top: -8px; z-index: 2; color: #b8c4de; pointer-events: none; }
+
+
+    #status {
+      position: absolute;
+      bottom: 22px;
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      color: #aebbd6;
+      opacity: 0.7;
+      pointer-events: none;
+      z-index: 10;
+      text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+    }
+
+    /* ---------- 4分割ビュー(TOP/FRONT/LEFT/FREE CAMERA) / 1画面(FREE CAMERAのみ) ---------- */
+    #viewGrid {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+      pointer-events: none;
+    }
+    /* 1画面モード: FREE CAMERAだけを全面に表示する(他のビューは描画もしない) */
+    #viewGrid.single { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+    #viewGrid.single .viewCell:not([data-view="free"]) { display: none; }
+    #viewGrid.single .viewCell { border-color: transparent; }
+    .viewCell {
+      border: 1px solid rgba(120,160,255,0.16);
+      box-sizing: border-box;
+      position: relative;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .viewCell.active {
+      border-color: rgba(255,207,74,0.8);
+      box-shadow: inset 0 0 14px rgba(255,207,74,0.12);
+    }
+    #viewGrid.single .viewCell.active { box-shadow: none; }
+    .viewCell .viewLabel {
+      position: absolute;
+      left: 8px;
+      bottom: 6px;
+      padding: 3px 7px;
+      border-radius: 4px;
+      background: rgba(6,10,20,0.55);
+      border: 1px solid rgba(255,255,255,0.08);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      color: #8fa2c8;
+    }
+    .viewCell.active .viewLabel { color: var(--gold); border-color: rgba(255,207,74,0.35); }
+
+    /* ---------- タイムラインドック(3Dビューとは別領域) ----------
+       タイムラインのタッチ操作はこの領域のDOM要素だけが受け取り、下にある
+       3Dビュー用canvasには一切イベントが伝わらない(別要素・別領域のため) */
+    #timelineDock {
+      flex: 0 0 auto;
+      box-sizing: border-box; /* JSから設定するstyle.heightがborder/paddingを
+        含んだ実高さ(getBoundingClientRectと同じ基準)と一致するようにする */
+      background: linear-gradient(180deg, #0d1426 0%, #070b16 100%);
+      border-top: 1px solid rgba(110,150,255,0.28);
+      box-shadow: 0 -6px 18px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.05);
+      padding: 8px 12px max(8px, env(safe-area-inset-bottom)) 12px;
+      touch-action: none;
+      overflow: hidden; /* 高さを伸縮しても内部要素がはみ出さないようにする保険 */
+    }
+    /* 1行: [ボーン常時表示] [ボーン選択] [POSE/MOVE]。Frame/Timeはタイムライン欄の上に小さく移した */
+    #timelineReadout {
+      display: grid;
+      grid-template-columns: auto auto minmax(0, 1fr);
+      align-items: center;
+      column-gap: 7px;
+      font-size: 11px;
+    }
+    #morphWrap { grid-column: 1; }
+    #morphWrap[hidden] { display: none; }
+    #boneModeWrap { grid-column: 2; }
+    #poseBar { grid-column: 3; }
+    .cw:has(> #morphBtn[aria-pressed="true"]) { --edge1: #ffe58f; --edge2: #c98f1c; --face1: #3d2e0c; --face2: #1c1405; --btn-ink: #ffd96a; --glow: rgba(255,200,70,0.6); }
+    /* 手の形パネル(3Dビューの左下に浮かべる) */
+    #morphPanel {
+      position: absolute; left: 10px; bottom: 52px; z-index: 7;
+      width: min(280px, calc(100% - 20px));
+      padding: 10px 12px 8px;
+      border-radius: 12px;
+      background: linear-gradient(180deg, rgba(29,39,64,0.94), rgba(13,20,38,0.94));
+      border: 1px solid rgba(134,170,255,0.35);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.06);
+      color: var(--ink); font-size: 12px;
+    }
+    #morphPanel[hidden] { display: none; }
+    #morphPanel .mpHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; font-weight: 800; color: var(--gold); letter-spacing: 0.08em; }
+    #morphPanel .mpHead button { font: 700 11px/1 var(--font); color: var(--ink); background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); border-radius: 8px; padding: 6px 10px; touch-action: manipulation; }
+    /* 手の形: 開く0 / リラックス50 / 握る100 の1本スライダー */
+    .mpHand { padding: 2px 0 4px; }
+    .mpHandTop { display: flex; align-items: center; justify-content: space-between; font-weight: 700; }
+    .mpHandTop output { font-variant-numeric: tabular-nums; color: var(--gold); font-size: 15px; font-weight: 800; }
+    .mpHand input[type=range] { width: 100%; margin: 4px 0 0; accent-color: #4b9bff; touch-action: none; height: 32px; }
+    .mpTicks { display: flex; justify-content: space-between; font-size: 11px; color: var(--sub); }
+    .mpTicks span:nth-child(2) { text-align: center; }
+    .mpFingersHead { display: flex; align-items: baseline; justify-content: space-between; font-weight: 700; padding: 2px 0; }
+    .mpFingersHead span:last-child { font-size: 11px; font-weight: 400; color: var(--sub); }
+    .mpFingers .mpRow { grid-template-columns: 36px minmax(0, 1fr) 44px; }
+    .mpFingers .mpRow output { color: var(--gold); font-weight: 800; }
+    .mpMore summary { padding: 8px 0 6px; color: var(--sub); font-weight: 700; cursor: pointer; touch-action: manipulation; }
+    .mpRow { display: grid; grid-template-columns: 72px minmax(0, 1fr) 40px; align-items: center; gap: 8px; height: 36px; }
+    .mpRow label { font-weight: 700; }
+    .mpRow output { text-align: right; font-variant-numeric: tabular-nums; color: var(--sub); }
+    .mpRow input[type=range] { width: 100%; accent-color: #4b9bff; touch-action: none; height: 28px; }
+    .boneModeBtn { min-height: 40px; padding: 0 11px; font-size: 12px; --c: 8px; }
+    .cw:has(> .boneModeBtn[aria-pressed="true"]) { --edge1: #ffe58f; --edge2: #c98f1c; --face1: #3d2e0c; --face2: #1c1405; --btn-ink: #ffd96a; --glow: rgba(255,200,70,0.6); }
+    #timelineHead { display: flex; align-items: center; gap: 8px; height: 20px; padding: 0 2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #frameReadout { font-weight: 800; font-size: 11px; letter-spacing: 0.02em; color: var(--gold); text-shadow: 0 0 8px rgba(255,207,74,0.3); }
+    #timeReadout { font-size: 10px; color: var(--sub); }
+    #timelineButtons {
+      display: flex;
+      align-items: stretch;
+      justify-content: center;
+      gap: 7px;
+      padding-top: 0;
+      margin-bottom: 9px;
+    }
+    #timelineButtons .cw { flex: 1 1 0; min-width: 0; }
+    #timelineButtons .cut { flex: 1 1 auto; width: 100%; min-height: 40px; padding: 0; }
+    #timelineWrap { position: relative; margin-bottom: 8px; }
+    #timelineCanvas {
+      display: block;
+      width: 100%;
+      height: 56px; /* 初期値。以後はタイムラインの伸縮ドラッグに応じてJSが上書きする */
+      touch-action: none;
+    }
+    #timelineZoomBadge {
+      margin-left: auto;
+      height: 18px;
+      padding: 0 9px;
+      border: 1px solid rgba(255,207,74,0.55);
+      border-radius: 5px;
+      background: rgba(6,10,22,0.86);
+      color: var(--gold);
+      font: 800 10px/1 var(--font);
+      letter-spacing: 0.04em;
+      box-shadow: 0 0 8px rgba(255,207,74,0.2);
+      touch-action: manipulation;
+    }
+    #timelineZoomBadge[hidden] { display: none; }
+    #timelineZoomBadge:active { transform: scale(0.96); }
+
+    /* ---------- タイムラインの高さを伸縮するドラッグハンドル ----------
+       4分割ビューとタイムラインの境界をドラッグすると、タイムライン全体の
+       高さを変更できる。「見た目の境界線は太くしないが、指で掴みやすい
+       十分な高さの当たり判定を確保する」という要件のため、要素自体の
+       高さ(36px)をmargin-top/bottomの負値(-18px)で相殺し、レイアウト上は
+       占有スペース0のまま、視覚的な境界線の上下にまたがる当たり判定だけを
+       重ねて配置している */
+    #timelineResizeHandle {
+      flex: 0 0 auto;
+      position: relative;
+      z-index: 5;
+      height: 36px;
+      margin-top: -18px;
+      margin-bottom: -18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: none;
+      cursor: ns-resize;
+    }
+    #timelineResizeHandle .resizeGripBar {
+      width: 44px;
+      height: 4px;
+      border-radius: 2px;
+      background: linear-gradient(90deg, rgba(120,160,255,0.15), rgba(160,190,255,0.7), rgba(120,160,255,0.15));
+      box-shadow: 0 0 8px rgba(100,150,255,0.5);
+    }
+
+    /* ============ 2人用の追加分 ============ */
+    #hudLeft { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; margin-right: auto; pointer-events: none; }
+    #hudLeft > * { pointer-events: auto; }
+    #personSwitch { display: flex; border: 1px solid rgba(134,170,255,0.4); border-radius: 11px; overflow: hidden; background: #0d1426; box-shadow: 0 4px 14px rgba(0,0,0,0.45); }
+    #personSwitch button { width: 66px; height: 46px; border: 0; padding: 0 4px; background: transparent; color: var(--sub); font: 800 12px/1.25 var(--font); touch-action: manipulation; }
+    #personSwitch button + button { border-left: 1px solid rgba(134,170,255,0.3); }
+    #personSwitch small { display: block; font-size: 9px; font-weight: 600; opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #person1Btn.on { background: linear-gradient(180deg, #7fd4ff, #2f9fe0); color: #04121d; }
+    #person2Btn.on { background: linear-gradient(180deg, #ffbb82, #ee7f33); color: #1f0d02; }
+    #hudTools { display: flex; gap: 7px; }
+    #hudTools .cut { width: 62px; min-height: 40px; padding: 0; font-size: 12px; --c: 8px; }
+    .cw:has(> #placeBtn[aria-pressed="true"]), .cw:has(> #cutBtn[aria-pressed="true"]) { --edge1: #ffe58f; --edge2: #c98f1c; --face1: #3d2e0c; --face2: #1c1405; --btn-ink: #ffd96a; --glow: rgba(255,200,70,0.6); }
+    @media (max-width: 400px) { #hudRight { gap: 6px; } #personSwitch button { width: 58px; } #hudTools .cut { width: 55px; } .hudBtn { width: 42px; } }
+    #placePanel {
+      position: absolute; left: 10px; bottom: 52px; z-index: 7;
+      width: min(290px, calc(100% - 20px)); box-sizing: border-box;
+      padding: 10px 12px; border-radius: 12px;
+      background: linear-gradient(180deg, rgba(29,39,64,0.94), rgba(13,20,38,0.94));
+      border: 1px solid rgba(134,170,255,0.35);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.06);
+      color: var(--ink); font-size: 12px;
+    }
+    #placePanel[hidden], #cutFrame[hidden], #cutBar[hidden] { display: none; }
+    #placePanel .ppHead { font-weight: 800; color: var(--gold); letter-spacing: 0.08em; }
+    #placePanel .ppRow { display: grid; grid-template-columns: 34px minmax(0, 1fr) 46px; align-items: center; gap: 8px; height: 38px; font-weight: 700; }
+    #placePanel .ppRow input { width: 100%; height: 30px; accent-color: #4b9bff; touch-action: none; }
+    #placePanel .ppRow output { text-align: right; color: var(--gold); font-weight: 800; font-variant-numeric: tabular-nums; }
+    .plainBtns { display: flex; gap: 6px; }
+    .plainBtns button { flex: 1 1 0; min-height: 40px; padding: 0 6px; border-radius: 9px; border: 1px solid rgba(134,170,255,0.4); background: #14203a; color: var(--ink); font: 700 12px/1.2 var(--font); white-space: nowrap; touch-action: manipulation; }
+    .plainBtns button:active { background: #23365f; }
+    #cutFrame { position: absolute; z-index: 6; box-sizing: border-box; border: 2px solid var(--gold); box-shadow: 0 0 0 9999px rgba(4,7,13,0.62); pointer-events: none; }
+    #cutBar { position: absolute; z-index: 11; left: 50%; bottom: 46px; transform: translateX(-50%); width: min(430px, calc(100% - 20px)); }
+    #cutBar #cutSaveBtn { background: linear-gradient(180deg, #ffd25a, #c98f1c); border-color: #ffe58f; color: #1c1405; }
+    body.cut-mode .viewLabel, body.cut-mode #hudRight, body.cut-mode #personSwitch, body.cut-mode .cw:has(> #placeBtn) { display: none; }
+    #lenBtn { height: 20px; padding: 0 9px; border: 1px solid rgba(134,170,255,0.45); border-radius: 5px; background: #14203a; color: var(--ink); font: 700 10px/1 var(--font); touch-action: manipulation; position: relative; }
+    #lenBtn::after { content: ""; position: absolute; inset: -9px -6px; } /* 見た目より広く押せるようにする */
+    #timelineCanvas { height: 76px; }
+    #fileMenu { max-height: calc(100% - 80px); box-sizing: border-box; overflow-y: auto; touch-action: pan-y; }
+    #fileMenu > * { flex: 0 0 auto; }
+  </style>
+</head>
+<body>
+  <!-- アイコン(同じ線幅のSVGで統一。絵文字は使わない) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="5.5" y="4.5" width="4.6" height="15" rx="1.2" fill="currentColor" stroke="none"/><rect x="13.9" y="4.5" width="4.6" height="15" rx="1.2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><path d="M2.5 12h6.5M5.75 8.75v6.5"/><path d="M16.5 5l6 7-6 7-6-7z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="5" y="4.5" width="14" height="17" rx="2.2"/><rect x="8.8" y="2.4" width="6.4" height="4.2" rx="1.2" fill="currentColor"/><path d="M8.5 11.5h7M8.5 15h7M8.5 18.2h4"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M14.6 3.4l6 6-2.8.9-3.5 3.5.4 3.4-1.6 1.6-3.7-3.7-5.3 5.3-1-1 5.3-5.3-3.7-3.7 1.6-1.6 3.4.4 3.5-3.5z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.2h5V7M6.2 7l1 13.3h9.6L17.8 7M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 5.5L4 10.5l5 5"/><path d="M4.5 10.5h9.5a5 5 0 010 10H10.5"/></symbol>
+    <symbol id="i-pose" viewBox="0 0 24 24"><circle cx="12" cy="4.8" r="2.3"/><path d="M3.8 9.4h16.4M12 8v6.2M12 14.2l-3.6 7M12 14.2l3.6 7"/></symbol>
+    <symbol id="i-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.8v2.6M12 18.6v2.6M21.2 12h-2.6M5.4 12H2.8M18.5 5.5l-1.8 1.8M7.3 16.7l-1.8 1.8M18.5 18.5l-1.8-1.8M7.3 7.3L5.5 5.5"/><circle cx="12" cy="12" r="6.4"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M12 3.5v11M7.6 10.2l4.4 4.4 4.4-4.4M4.5 16.5v3.8h15v-3.8"/></symbol>
+    <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3.5v11M7.6 10.2l4.4 4.4 4.4-4.4M4.5 16.5v3.8h15v-3.8"/></symbol>
+    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 14.5v-11M7.6 7.9L12 3.5l4.4 4.4M4.5 16.5v3.8h15v-3.8"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3.5h11l3.5 3.5v13.5H5z"/><path d="M8.2 3.5v5h7V3.5M8.2 20.5v-6h7.6v6"/></symbol>
+    <symbol id="i-quad" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7.6" height="7.6" rx="1.6"/><rect x="12.9" y="3.5" width="7.6" height="7.6" rx="1.6"/><rect x="3.5" y="12.9" width="7.6" height="7.6" rx="1.6"/><rect x="12.9" y="12.9" width="7.6" height="7.6" rx="1.6"/></symbol>
+    <symbol id="i-single" viewBox="0 0 24 24"><path d="M3.5 8.5V5.2a1.7 1.7 0 011.7-1.7h3.3M15.5 3.5h3.3a1.7 1.7 0 011.7 1.7v3.3M20.5 15.5v3.3a1.7 1.7 0 01-1.7 1.7h-3.3M8.5 20.5H5.2a1.7 1.7 0 01-1.7-1.7v-3.3"/><circle cx="12" cy="12" r="3.2"/></symbol>
+    <symbol id="i-bones" viewBox="0 0 24 24"><circle cx="6.5" cy="5.5" r="2.4"/><circle cx="17.5" cy="9" r="2.4"/><circle cx="9" cy="19" r="2.4"/><path d="M8.5 7l7.1 1.3M16.6 11.2L10.6 17M7 8l1.5 8.6"/></symbol>
+    <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 12.5V6.2a1.5 1.5 0 013 0v5M11 11V4.7a1.5 1.5 0 013 0V11M14 11V6a1.5 1.5 0 013 0v7.5c0 4.2-2.6 7-6.2 7-2.4 0-3.7-1.1-5-3.2l-2.3-3.7a1.5 1.5 0 012.5-1.6L8 14.5"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M7 9.5l5-4.5 5 4.5M7 14.5l5 4.5 5-4.5"/></symbol>
+  </svg>
+
+  <div id="appRoot">
+    <div id="viewportArea">
+      <canvas id="game"></canvas>
+
+      <div id="viewGrid">
+        <div class="viewCell" data-view="top"><span class="viewLabel">TOP</span></div>
+        <div class="viewCell" data-view="front"><span class="viewLabel">FRONT</span></div>
+        <div class="viewCell" data-view="left"><span class="viewLabel">LEFT</span></div>
+        <div class="viewCell" data-view="free"><span class="viewLabel">FREE CAMERA</span></div>
+      </div>
+
+      <div id="hud">
+        <div id="hudLeft">
+          <!-- 編集する人の切り替え(画面のキャラをタップしても切り替わる) -->
+          <div id="personSwitch" role="group" aria-label="編集する人">
+            <button id="person1Btn" type="button" class="on" aria-pressed="true">1人目<small></small></button>
+            <button id="person2Btn" type="button" aria-pressed="false">2人目<small></small></button>
+          </div>
+          <div id="hudTools">
+            <span class="cw"><button id="placeBtn" class="cut" aria-pressed="false" title="立ち位置と向きを決める"><span>配置</span></button></span>
+            <span class="cw"><button id="cutBtn" class="cut" aria-pressed="false" title="カットを16:9の画像で保存する"><span>カット</span></button></span>
+          </div>
+        </div>
+        <div id="hudRight">
+          <div id="boneInfo">選択中のボーン<br /><span id="selectedBoneLabel">なし</span></div>
+          <!-- 表示切替: 4画面(TOP/FRONT/LEFT/FREE)と1画面(FREE CAMERAのみ) -->
+          <span class="cw"><button id="layoutBtn" class="cut hudBtn" title="表示切替(4画面 / 1画面)" aria-label="表示切替"><svg class="ic" id="layoutIcon"><use href="#i-single" /></svg></button></span>
+          <span class="cw"><button id="ikBtn" class="cut hudBtn ikHudBtn" aria-pressed="false" title="IK / FK 切り替え(腕・脚)" aria-label="IK / FK 切り替え"><span>FK</span></button></span>
+          <span class="cw"><button id="settingsBtn" class="cut hudBtn" title="設定(地面)" aria-label="設定"><svg class="ic"><use href="#i-gear" /></svg></button></span>
+          <span class="cw"><button id="fileMenuBtn" class="cut hudBtn" title="ファイル(モデル・モーションの読み込みと書き出し)" aria-label="ファイル"><svg class="ic"><use href="#i-menu" /></svg></button></span>
+        </div>
+      </div>
+      <!-- ファイルメニュー(右上のボタンで開閉)。
+           モデル(3Dモデル: メッシュ・マテリアル・ボーン構造)とモーション(ボーン名ごとの
+           キーフレーム。モデルとは別データ)の読み込み・書き出しを、ここに集約している。
+           モーションはボーン名だけに依存した形式なので、同じボーン構成の別モデルにも流用できる -->
+      <div id="fileMenu">
+        <div class="menuSection">2人まとめて(カット)</div>
+        <div class="menuRow">
+          <input type="text" id="projectNameInput" placeholder="カットの名前(例: cut01)" />
+          <span class="cw"><button id="projectSaveBtn" class="cut menuBtn" title="2人のモーション・位置・向きを1つのファイルに保存する"><svg class="ic sm"><use href="#i-save" /></svg><span>保存</span></button></span>
+        </div>
+        <span class="cw v-blue"><button id="projectOpenBtn" class="cut menuBtn"><svg class="ic sm"><use href="#i-import" /></svg><span>保存したカットを開く(JSON)</span></button></span>
+        <div class="menuSection"><span class="personName">1人目</span>のモデル</div>
+        <div class="menuRow">
+          <select id="builtinSelect" aria-label="用意されているモデル"></select>
+          <span class="cw"><button id="builtinLoadBtn" class="cut menuBtn"><span>読み込む</span></button></span>
+        </div>
+        <span class="cw v-blue"><button id="modelImportBtn" class="cut menuBtn" title="GLB/glTFモデルを読み込む(現在のモデルと差し替え。ボーン名・本数は問わない)"><svg class="ic sm"><use href="#i-import" /></svg><span>自分のモデルを読み込む(GLB)</span></button></span>
+        <span class="cw"><button id="modelExportBtn" class="cut menuBtn" title="3Dモデルを書き出す(.glb / メッシュ・マテリアル・ボーン構造のみ)"><svg class="ic sm"><use href="#i-export" /></svg><span>モデルを書き出す(GLB)</span></button></span>
+        <input type="file" id="importModelFile" accept=".glb,.gltf,model/gltf-binary" style="display:none" />
+        <span class="cw v-red"><button id="personClearBtn" class="cut menuBtn"><svg class="ic sm"><use href="#i-trash" /></svg><span>この人を外す(1人だけで使う)</span></button></span>
+        <div class="menuSection"><span class="personName">1人目</span>のモーション</div>
+        <span class="cw v-blue"><button class="cut menuBtn" id="animImportBtn" title="モーションを読み込む(このアプリのJSON、またはアニメーション入りのGLB/glTF)"><svg class="ic sm"><use href="#i-import" /></svg><span>モーションを読み込む(JSON / GLB)</span></button></span>
+        <input type="file" id="animImportFile" accept=".json,application/json,.glb,.gltf,model/gltf-binary" style="display:none" />
+        <div class="menuRow">
+          <select id="animSelect">
+            <option value="">(モーションなし)</option>
+          </select>
+          <span class="cw"><button id="animLoadBtn" class="cut menuBtn" title="選んだモーションをタイムラインへ読み込む"><span>開く</span></button></span>
+        </div>
+        <div class="menuRow">
+          <input type="text" id="animNameInput" placeholder="モーション名(ファイル名)" />
+          <span class="cw"><button id="animExportBtn" class="cut menuBtn" title="現在のタイムラインをモーションJSONとして書き出す"><svg class="ic sm"><use href="#i-save" /></svg><span>書き出し</span></button></span>
+        </div>
+        <span class="cw v-red"><button id="motionClearBtn" class="cut menuBtn"><svg class="ic sm"><use href="#i-trash" /></svg><span>キーフレームを全部消す</span></button></span>
+      </div>
+
+      <!-- 設定メニュー(右上の⚙ボタンで開閉): Ground Constraint(地面制約) -->
+      <div id="settingsMenu">
+        <div class="menuSection">タイムライン</div>
+        <label class="setRow"><span>長さ(秒)<small>1〜60秒。30フレームで1秒</small></span><input type="number" id="lengthInput" min="1" max="60" step="0.5" inputmode="decimal"></label>
+        <div class="menuSection">地面(Ground)</div>
+        <label class="setRow"><span>地面制約(Ground Constraint)<small>モデルが地面より下に潜らない</small></span><input type="checkbox" id="groundEnabled" class="switch"></label>
+        <label class="setRow"><span>地面の高さ(Ground Height)<small>ワールド座標のY</small></span><input type="number" id="groundHeight" step="0.05" inputmode="decimal"></label>
+        <label class="setRow"><span>地面を表示(Ground Plane)<small>半透明の面とグリッド</small></span><input type="checkbox" id="groundVisible" class="switch"></label>
+      </div>
+      <!-- IK / FK 切り替え(右上のFK/IKボタンで開閉)。腕・脚ごとに独立して切り替える -->
+      <div id="ikMenu">
+        <div class="menuSection">IK / FK(腕・脚)</div>
+        <div id="ikRows"></div>
+        <div class="menuSection">手のIKターゲット</div>
+        <label class="setRow"><span>手首を前腕に追従<small>ON: 手首の角度を保ち、ターゲットを動かすと手先も一緒に動く / OFF: 手の向きを空間に固定</small></span><input type="checkbox" id="ikWristFollow" class="switch"></label>
+        <label class="setRow"><span>Auto Hand Alignment<small>手のメッシュから手の向き・長さを求めて、■を手の少し先に表示</small></span><input type="checkbox" id="ikHandAuto" class="switch"></label>
+        <label class="setRow"><span>Hand Target Offset<small id="ikHandUnit">手首→指先の長さの倍率(1で指先)</small></span><input type="number" id="ikHandOffset" step="0.05" min="0" inputmode="decimal"></label>
+        <div class="setRow"><span>Offset Reset<small>初期値(自動ON・1.15)に戻す</small></span><span class="cw"><button id="ikHandReset" class="cut menuBtn" type="button"><span>リセット</span></button></span></div>
+        <div class="ikHint">IK MODE: オレンジの■(ターゲット)をドラッグすると手足が追従します。紫の●(ポール)で肘・膝の向きを変えられます。手首・足首の向きはリングで回せます。</div>
+      </div>
+      <!-- 立ち位置と向き -->
+      <div id="placePanel" hidden>
+        <div class="ppHead"><span class="personName">1人目</span>の配置</div>
+        <div class="ppRow"><label for="yawRange">向き</label><input type="range" id="yawRange" min="-180" max="180" step="1" value="0"><output id="yawOut">0°</output></div>
+        <div class="plainBtns">
+          <button id="faceBtn" type="button">相手を向く</button>
+          <button id="turnBtn" type="button">後ろを向く</button>
+          <button id="fitBtn" type="button">全体を表示</button>
+        </div>
+      </div>
+      <!-- カットの画像保存 -->
+      <div id="cutFrame" hidden></div>
+      <div id="cutBar" class="plainBtns" hidden>
+        <button id="cutBgBtn" type="button"></button>
+        <button id="cutFloorBtn" type="button"></button>
+        <button id="cutSaveBtn" type="button">画像を保存</button>
+        <button id="cutCloseBtn" type="button">閉じる</button>
+      </div>
+      <!-- 手の形(シェイプキー)。モデルが手のシェイプキーを持つときだけ「手」ボタンで開く。
+           スライダーで0〜100%を混ぜる。値は「+◆」でポーズと一緒にキーフレームへ記録される -->
+      <div id="morphPanel" hidden>
+        <div class="mpHead"><span>手の形</span><button id="morphResetBtn" type="button">開く(0)</button></div>
+        <div id="morphSliders"></div>
+      </div>
+      <div id="status">タップでボーン選択・ドラッグで回転</div>
+    </div>
+
+    <!-- 4分割ビューとタイムラインの境界。ドラッグするとタイムラインの
+         高さを伸縮できる(上へドラッグで拡大、下へドラッグで縮小) -->
+    <div id="timelineResizeHandle"><span class="resizeGripBar"></span></div>
+
+    <div id="timelineDock">
+      <!-- タイムラインバー(目盛り)は最上段に置き、3Dビューのすぐ下でキーフレーム♦の
+           確認・タップ・ドラッグ移動ができる。その下にボタン群、最下段にFrame/ボーン選択/POSE・MOVEの行を置く -->
+      <div id="timelineWrap">
+        <!-- フレーム表示(小さく)と、拡大中だけ出る倍率バッジ(タップで全体表示に戻る) -->
+        <div id="timelineHead">
+          <span id="frameReadout">Frame: 0 / 150</span>
+          <span id="timeReadout">Time: 0.000s</span>
+          <button id="lenBtn" type="button" title="タイムラインの長さを変える">長さ 5秒</button>
+          <button id="timelineZoomBadge" hidden title="タイムラインを全体表示に戻す"></button>
+        </div>
+        <canvas id="timelineCanvas"></canvas>
+      </div>
+      <div id="timelineButtons">
+        <span class="cw v-red"><button id="keyframeBtn" class="cut" title="現在のポーズをキーフレームとして追加" aria-label="キーフレーム追加"><svg class="ic"><use href="#i-key" /></svg></button></span>
+        <span class="cw"><button id="posePlayBtn" class="cut" title="再生" aria-label="再生"><svg class="ic"><use href="#i-play" /></svg></button></span>
+        <span class="cw"><button id="posePauseBtn" class="cut" title="一時停止" aria-label="一時停止"><svg class="ic"><use href="#i-pause" /></svg></button></span>
+        <span class="cw v-blue"><button id="copyPoseBtn" class="cut" title="現在のポーズをコピー" aria-label="コピー"><svg class="ic"><use href="#i-copy" /></svg></button></span>
+        <span class="cw v-blue"><button id="pastePoseBtn" class="cut" title="コピーしたポーズを貼り付け" aria-label="貼り付け" disabled><svg class="ic"><use href="#i-pin" /></svg></button></span>
+        <span class="cw v-red"><button id="deleteKeyframeBtn" class="cut" title="選択したキーフレームを削除" aria-label="削除" disabled><svg class="ic"><use href="#i-trash" /></svg></button></span>
+        <span class="cw"><button id="undoBtn" class="cut" title="元に戻す(Undo)" aria-label="元に戻す" disabled><svg class="ic"><use href="#i-undo" /></svg></button></span>
+      </div>
+      <div id="timelineReadout">
+        <!-- ボーン常時表示: ONにすると全ボーンの位置に丸い印と接続線を常に出し、タップの当たり判定も広げる -->
+        <span class="cw" id="morphWrap" hidden><button id="morphBtn" class="cut boneModeBtn" aria-pressed="false" title="手の形(握る・リラックス)" aria-label="手の形"><svg class="ic sm"><use href="#i-hand" /></svg><span>手</span></button></span>
+        <span class="cw" id="boneModeWrap"><button id="boneModeBtn" class="cut boneModeBtn" aria-pressed="false" title="ボーンを常に表示(タップしやすくなります)" aria-label="ボーン常時表示"><svg class="ic sm"><use href="#i-bones" /></svg><span>ボーン</span></button></span>
+        <div id="poseBar">
+          <div class="selBox">
+            <select id="boneSelect">
+              <option value="">(ボーン未選択)</option>
+            </select>
+            <svg class="ic chev"><use href="#i-chev" /></svg>
+          </div>
+        </div>
+        <!-- POSE/MOVEの切替は無い。ギズモのリングで関節を回転し、Hipsを選択中にリング以外を
+             ドラッグするとモデル全体を移動する -->
+      </div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.min.js"
+      }
+    }
+  </script>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
