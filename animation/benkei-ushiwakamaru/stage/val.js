@@ -1,0 +1,1 @@
+const v=require('gltf-validator'),fs=require('fs');v.validateBytes(new Uint8Array(fs.readFileSync('GojoBridge_Set.glb'))).then(r=>{const c={};r.issues.messages.forEach(m=>{const k=m.severity+' '+m.code;c[k]=(c[k]||0)+1});console.log(r.issues.numErrors,'errors',c,r.info.totalTriangleCount,'tris')})

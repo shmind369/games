@@ -1,0 +1,11 @@
+node_modules/
+package-lock.json
+out/
+anim/v/
+page/ushi_anim.glb
+page/benkei_anim.glb
+page/flute_anim.glb
+page/camera.json
+*.png.tmp
+p_*.png
+__pycache__/

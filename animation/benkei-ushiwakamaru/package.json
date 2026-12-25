@@ -1,0 +1,8 @@
+{
+  "name": "benkei-ushiwakamaru",
+  "private": true,
+  "description": "弁慶 VS 牛若丸 3Dアニメーションの制作データ",
+  "scripts": { "bake": "node anim/bake.mjs", "bake:full": "mkdir -p out && FULL=1 OUT=$PWD/out/ node anim/bake.mjs", "movie": "bash anim/full.sh", "test": "node anim/page_test.js d && node anim/page_test.js m" },
+  "dependencies": { "three": "0.160.0" },
+  "devDependencies": { "gltf-validator": "^2.0.0-dev.3.10" }
+}
