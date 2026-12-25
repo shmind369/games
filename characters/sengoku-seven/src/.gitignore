@@ -1,0 +1,13 @@
+node_modules/
+__pycache__/
+*.glb
+*.blend
+*.blend1
+color_*.png
+face_*.png
+!face_nobunaga.png
+p_*.png
+pose.png
+log_*.txt
+package-lock.json
+mot/fr/

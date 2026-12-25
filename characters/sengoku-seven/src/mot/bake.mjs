@@ -1,0 +1,28 @@
+// node mot/bake.mjs 人物 [動き...] → <名前>_Motion.glb
+import fs from 'fs'; import { Rig, V, Q, RAD } from './rig.mjs'; import { clips, FPS } from './clips.mjs'; import * as T from 'three';
+const D = new URL('../', import.meta.url).pathname, NAME = { nobunaga: 'Nobunaga', katsuie: 'Katsuie', nagahide: 'Nagahide', tokichiro: 'Tokichiro', mitsuhide: 'Mitsuhide', ieyasu: 'Ieyasu', katsumasa: 'Katsumasa' };
+const ch = process.argv[2], C = clips(ch), cape = ch === 'nobunaga' || ch === 'katsuie', src = D + NAME[ch] + '_Sword.glb';
+function rig() { const c = []; const knot = { k: 150, g: 1, w: 3, d: 9, max: 16 }; if (ch === 'tokichiro') c.push({ ...knot, k: 60, g: 5, w: 9, d: 5, max: 45, b: ['Headband'] });
+  if (cape) for (const [n, ph] of [['CapeC', 0], ['CapeL', 1], ['CapeR', 2]]) c.push({ b: [1, 2, 3].map(i => n + i), k: 120, g: 4, w: 4, d: 13, max: 15, ph });
+  else for (const s of ['Left', 'Right']) c.push({ b: [s + 'CoatFront1', s + 'CoatFront2'], k: 150, g: 3, w: 2, d: 22, max: 9 }, { b: [s + 'CoatBack1', s + 'CoatBack2'], k: 130, g: 5, w: 5, d: 8, max: 26, ph: 1, leg: [s + 'UpperLeg'], lw: .5 });
+  const r = new Rig(src, { fist: {}, grip: V(.078, -.048, 0), chains: [], wd0: C.W.d, we0: C.W.e, bladeL: C.W.L * .96, gripW: 0 });
+  // 1本だけの骨は先端が無いので、そのまま親に付ける
+  r.chains = c.filter(x => x.b.length > 1).map(x => ({ ...x, b: x.b.map(k => r.B[k]) }));
+  // 握り: 指は手のひら側へ、親指は指の上へ巻き込む
+  for (const [s, g] of [['Left', 1], ['Right', -1]]) { const z = a => Q().setFromAxisAngle(V(0, 0, 1), -g * a * RAD), put = (n, q) => { const b = r.B[n]; r.fist[n] = b.p.q0.clone().invert().multiply(q).multiply(b.q0).toArray(); };
+    for (const f of ['Index', 'Middle', 'Ring', 'Little']) { put(s + f + 1, z(84)); put(s + f + 2, z(82)); }
+    const a = r.B[s + 'Thumb1'], b = r.B[s + 'Thumb2'], d1 = b.p0.clone().sub(a.p0).normalize(), q1 = Q().setFromUnitVectors(d1, V(g * .62, -.74, .26).normalize()), d2 = V(g * 14, -5.2, 6.5).normalize(); put(s + 'Thumb1', q1); put(s + 'Thumb2', q1.clone().invert().multiply(Q().setFromUnitVectors(d2, V(g * .30, -.35, -.89).normalize()))); }
+  return r; }
+const want = process.argv.slice(3), out = []; const info = {};
+for (const n of ['Idle', 'Walk', 'Draw_Slash']) { if (want.length && !want.includes(n)) continue; const c = C[n], r = rig(), N = Math.round(c.T * FPS), dt = c.T / N, fr = [], pre = c.loop ? N * Math.ceil(6 / c.T) : 45;
+  for (let i = -pre; i <= N; i++) { const S = c.S(c.loop ? ((i % N) + N) % N * dt : Math.max(0, i * dt)), t = i * dt; r.solve(S, t); r.secondary(S, dt, t, i === -pre); if (i < 0) { if (i === -1) r.warn = {}; continue; } const L = r.local(); L.x = S.x || {}; L.w = r.w; L.P = Object.fromEntries(['LeftFoot', 'RightFoot', 'LeftHand', 'RightHand', 'Head'].map(k => [k, r.B[k].P.toArray()])); fr.push(L); }
+  if (c.loop) { let m = 0; for (const b of r.order) m = Math.max(m, fr[0].q[b.name].angleTo(fr[N].q[b.name]) / RAD); info[n] = 'つなぎ目 ' + m.toFixed(2) + '°'; fr[N] = fr[0]; }
+  const w = Object.entries(r.warn).map(([k, L]) => k + ' ' + L.filter(l => l[2] > .02).map(l => `${l[0].toFixed(2)}-${l[1].toFixed(2)}:${l[2].toFixed(2)}`).join(' ')).filter(x => / \d/.test(x)); let mx = [0]; for (let i = 1; i < fr.length; i++) for (const b of r.order) { const a = fr[i].q[b.name].angleTo(fr[i - 1].q[b.name]) / RAD; if (a > mx[0]) mx = [a.toFixed(0), b.name, (i * dt).toFixed(2)]; }
+  console.log(ch, n, info[n] || '', '最大の回転/コマ', mx.join(' '), w.join(' | ')); out.push({ name: n, fr, rig: r, dt }); }
+const b = fs.readFileSync(src), jl = b.readUInt32LE(12), j = JSON.parse(b.slice(20, 20 + jl)); let parts = [b.slice(28 + jl, 28 + jl + j.buffers[0].byteLength)], len = parts[0].length; const pad = () => { const k = -len & 3; if (k) { parts.push(Buffer.alloc(k)); len += k; } }; pad();
+const ac = (arr, type, count, x = {}) => { const bf = Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength); j.bufferViews.push({ buffer: 0, byteOffset: len, byteLength: bf.length }); parts.push(bf); len += bf.length; pad(); j.accessors.push({ bufferView: j.bufferViews.length - 1, componentType: 5126, count, type, ...x }); return j.accessors.length - 1; };
+j.animations = out.map(c => { const n = c.fr.length, ti = ac(Float32Array.from({ length: n }, (_, i) => i * c.dt), 'SCALAR', n, { min: [0], max: [Math.fround((n - 1) * c.dt)] }), A = { name: c.name, samplers: [], channels: [] }, chn = (node, path, o, ip = 'LINEAR') => { A.samplers.push({ input: ti, output: o, interpolation: ip }); A.channels.push({ sampler: A.samplers.length - 1, target: { node, path } }); };
+  for (const b of c.rig.order) { const a = new Float32Array(n * 4); let pv; c.fr.forEach((l, i) => { let q = l.q[b.name].toArray(); if (pv && q.reduce((s, v, k) => s + v * pv[k], 0) < 0) q = q.map(v => -v); pv = q; a.set(q, i * 4); }); chn(b.node, 'rotation', ac(a, 'VEC4', n)); }
+  for (const [nm, k] of [['Root', 'root'], ['Hips', 'hips'], ['Sword', 'weapon']]) chn(c.rig.B[nm].node, 'translation', ac(Float32Array.from(c.fr.flatMap(l => l[k].toArray())), 'VEC3', n));
+  j.nodes.forEach((o, i) => { if (o.mesh === undefined) return; const tn = j.meshes[o.mesh].extras?.targetNames; if (tn) chn(i, 'weights', ac(Float32Array.from(c.fr.flatMap(l => tn.map(k => l.x[k] || 0))), 'SCALAR', n * tn.length), 'STEP'); }); return A; });
+j.buffers[0].byteLength = len; let js = Buffer.from(JSON.stringify(j)); js = Buffer.concat([js, Buffer.alloc(-js.length & 3, 32)]); const h = Buffer.alloc(20); h.write('glTF', 0); h.writeUInt32LE(2, 4); h.writeUInt32LE(28 + js.length + len, 8); h.writeUInt32LE(js.length, 12); h.write('JSON', 16); const h2 = Buffer.alloc(8); h2.writeUInt32LE(len, 0); h2.write('BIN\0', 4); fs.writeFileSync(D + NAME[ch] + '_Motion.glb', Buffer.concat([h, js, h2, ...parts]));
