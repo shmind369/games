@@ -2,7 +2,22 @@
   "name": "benkei-ushiwakamaru",
   "private": true,
   "description": "弁慶 VS 牛若丸 3Dアニメーションの制作データ",
-  "scripts": { "bake": "node anim/bake.mjs", "bake:full": "mkdir -p out && FULL=1 OUT=$PWD/out/ node anim/bake.mjs", "movie": "bash anim/full.sh", "movie:part2": "bash anim/full_part2.sh", "sound:part2": "cd anim && mkdir -p snd && node ev_part2.mjs && python3 sfx2.py", "test": "node anim/page_test.js d && node anim/page_test.js m" },
-  "dependencies": { "three": "0.160.0" },
-  "devDependencies": { "gltf-validator": "^2.0.0-dev.3.10" }
+  "scripts": {
+    "bake": "node anim/bake.mjs",
+    "bake:full": "mkdir -p out && FULL=1 OUT=$PWD/out/ node anim/bake.mjs",
+    "movie": "bash anim/full.sh",
+    "movie:part2": "bash anim/full_part2.sh",
+    "sound:part2": "cd anim && mkdir -p snd && node ev_part2.mjs && python3 sfx2.py",
+    "test": "node anim/page_test.js d && node anim/page_test.js m",
+    "duel:bake": "bash duel/prepare.sh && node duel/anim/bake.mjs",
+    "duel:sound": "bash duel/prepare.sh && cd duel/anim && node ev3.mjs && python3 sfx3.py",
+    "duel:movie": "bash duel/anim/movie.sh",
+    "duel:test": "node duel/anim/page_test.js d && node duel/anim/page_test.js m"
+  },
+  "dependencies": {
+    "three": "0.160.0"
+  },
+  "devDependencies": {
+    "gltf-validator": "^2.0.0-dev.3.10"
+  }
 }

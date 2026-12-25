@@ -12,3 +12,12 @@ __pycache__/
 anim/snd/
 anim/ev.json
 anim/ev2.json
+duel/page/*.glb
+duel/page/camera.json
+duel/out/
+duel/anim/v/
+duel/anim/snd/
+duel/anim/s/
+duel/anim/ev3.json
+duel/anim/p_*.png
+duel/p_*.png

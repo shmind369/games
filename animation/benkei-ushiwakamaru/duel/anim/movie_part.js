@@ -1,0 +1,9 @@
+// node movie_part.js 幅 高さ 開始コマ 終わりコマ 出力mp4  (通しの時刻、30コマ/秒)
+const {chromium}=require('playwright'),fs=require('fs'),{spawn}=require('child_process');const [,,W,H,f0,f1,out]=process.argv;const src=fs.readFileSync(__dirname+'/rend.js','utf8');const NPM=__dirname+'/../../node_modules/three/';
+const body=src.match(/body:`([\s\S]*?)`\}\);r\.fulfill/)[1].replace('${process.env.FX?"console.error(e.stack)":""}','console.error(e.stack)').replace('${process.env.JQ||.9}','.95');
+(async()=>{const cuts=JSON.parse(fs.readFileSync(__dirname+'/../page/stage.json')).cuts;const br=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']}),p=await br.newPage({viewport:{width:+W,height:+H}});p.on('pageerror',e=>{console.log('PE',e.stack);process.exit(1)});p.on('console',m=>m.type()=='error'&&console.log('C',m.text().slice(0,300)));
+await p.route('http://k.test/**',r=>{const u=new URL(r.request().url()).pathname;if(u=='/r')return r.fulfill({contentType:'text/html',body});r.fulfill({path:u.startsWith('/three/')?NPM+u.slice(7):__dirname+'/../page'+u,contentType:u.endsWith('.js')?'text/javascript':'application/octet-stream'})});
+await p.goto('http://k.test/r');await p.waitForFunction(()=>window.ok,null,{timeout:120000});
+const ff=spawn('ffmpeg',['-v','error','-y','-f','image2pipe','-c:v','mjpeg','-framerate','30','-i','-','-c:v','libx264','-preset','veryfast','-crf','15','-pix_fmt','yuv420p',out],{stdio:['pipe','inherit','inherit']});const T=Date.now();
+for(let f=+f0;f<+f1;f++){const t=f/30,c=cuts.find(c=>t<c.t[1]-1e-6)||cuts[cuts.length-1];const d=await p.evaluate(([i,t])=>go(i,t),[c.id,t-c.t[0]]);if(!ff.stdin.write(Buffer.from(d.split(',')[1],'base64')))await new Promise(r=>ff.stdin.once('drain',r))}
+ff.stdin.end();await new Promise(r=>ff.on('close',r));console.log(out,f1-f0,'コマ',Math.round((Date.now()-T)/1000),'秒');await br.close()})()
