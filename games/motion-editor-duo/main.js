@@ -123,6 +123,7 @@ function updateOrthoFrustum(cam, halfHeight, aspect) {
 
 const ORTHO_HOME_OFFSET = { top: [0, 3, 0], front: [0, 0, 3], left: [-3, 0, 0] };
 let orthoDistance = 3;
+let cutFitted = false; // 「カット」の枠に合わせて視点を決めたか(全体表示をやり直すとfalse)
 // 画面にいる全員(1人だけでもよい)が4つのビューすべてに収まるように、カメラを置き直す
 function fitViewToActors() {
   const box = new THREE.Box3();
@@ -132,6 +133,7 @@ function fitViewToActors() {
     for (const m of allMeshes) { if (m.isSkinnedMesh) m.boundingBox = null; box.expandByObject(m, false); } // 今のポーズで測り直す
   });
   if (box.isEmpty()) box.set(new THREE.Vector3(-1, 0, -1), new THREE.Vector3(1, 2, 1));
+  cutFitted = false;
   const size = box.getSize(new THREE.Vector3());
   box.getCenter(viewCenter);
   const half = (v) => v / 2 * 1.14 + 0.06;
@@ -4397,6 +4399,7 @@ async function loadProject(json) {
   if (json.camera) {
     controls.target.fromArray(json.camera.target);
     camera.position.fromArray(json.camera.position);
+    cutFitted = true; // 保存したときの視点をそのまま使う
     controls.update();
   }
   buildMorphUI(); refreshIkUI(); syncPersonUI(); updateUndoBtnState(); updateDeleteKeyframeBtnState(); drawTimelineRuler();
@@ -4465,6 +4468,15 @@ function setCutMode(on) {
   cutBtn.setAttribute("aria-pressed", String(on));
   syncCutUI();
   applyLayoutMode();
+  if (on && !cutFitted) { // 縦画面では枠が細くなるので、最初だけ、2人の全身が枠に入る距離まで下がる
+    cutFitted = true;
+    const t = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * cutRect().h / viewLayout.free.h;
+    const need = Math.max(viewHalf.y, viewHalf.x * CUT_H / CUT_W) / t + viewHalf.z;
+    const off = camera.position.clone().sub(controls.target);
+    if (off.length() < need) camera.position.copy(controls.target).add(off.setLength(need));
+    controls.maxDistance = Math.max(controls.maxDistance, need * 2);
+    controls.update();
+  }
   statusEl.textContent = defaultStatusText();
 }
 cutBtn.addEventListener("click", () => setCutMode(!cutMode));
