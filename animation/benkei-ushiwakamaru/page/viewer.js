@@ -17,8 +17,8 @@ const G = [
   ['霧', 'mist', [['amount', '濃さ', 0, 2, .02], ['color', '霧の色']]],
 ];
 try {
-  const total = 42.9e6, stage = await createStage({ THREE, GLTFLoader, Reflector, reflectSize: small ? 512 : 1024, onProgress: n => msg(`読み込んでいます ${Math.min(99, Math.round(n / total * 100))}%`) });
-  scene.add(stage.group); scene.fog = stage.fog;   const mv = await loadMovie({ THREE, GLTFLoader, stage, onProgress: n => msg(`読み込んでいます ${Math.min(99, Math.round((20.8e6 + n) / total * 100))}%`) }); scene.add(mv.group); stage.noReflect.push(mv.group); const fx = createFx({ THREE, stage, cam: mv.cam }); scene.add(fx.group); msg('');
+  const total = 44.4e6, stage = await createStage({ THREE, GLTFLoader, Reflector, reflectSize: small ? 512 : 1024, onProgress: n => msg(`読み込んでいます ${Math.min(99, Math.round(n / total * 100))}%`) });
+  scene.add(stage.group); scene.fog = stage.fog;   const mv = await loadMovie({ THREE, GLTFLoader, stage, onProgress: n => msg(`読み込んでいます ${Math.min(99, Math.round((20.8e6 + n) / total * 100))}%`) }); scene.add(mv.group); stage.noReflect.push(mv.group); const fx = createFx({ THREE, stage, cam: mv.cam, actors: mv.actors }); scene.add(fx.group); msg('');
   const init = structuredClone(stage.base); let cur = stage.cuts[0], lt = 0, mode = 'still', last = 0, rate = 1, frees = false; const len = c => c.t[1] - c.t[0], hp = new THREE.Vector3(), hips = mv.actors.slice(0, 2).map(a => a.o.getObjectByName('Hips'));
   const focus = () => { let x = 0, z = 0, n = 0; mv.actors.slice(0, 2).forEach((a, i) => { if (a.on) { hips[i].getWorldPosition(hp); x += hp.x; z += hp.z; n++; } }); stage.focus(n ? x / n * .5 : 0, n ? z / n : 0); };
   const caption = () => { $('cap').textContent = `${cur.id} ${cur.name}(${cur.t[0]}〜${cur.t[1]}秒) カメラ: ${cur.move}`; };
@@ -28,9 +28,9 @@ try {
   $('cuts').innerHTML = stage.cuts.map(c => `<button aria-label="カット${c.id} ${c.name}">${c.id}</button>`).join('');
   [...$('cuts').children].forEach((b, i) => b.onclick = () => { stop(); setFree(false); pick(stage.cuts[i]); });
   $('play').onclick = () => { const on = mode === 'one'; stop(); if (!on) { if (lt >= len(cur) - .05) lt = 0; mode = 'one'; $('play').textContent = '止める'; } };
-  $('all').onclick = () => { const on = mode === 'all'; stop(); if (!on) { setFree(false); if (cur === stage.cuts[11] && lt >= len(cur) - .05) go(stage.cuts[0]); mode = 'all'; $('all').textContent = '止める'; } };
+  $('all').onclick = () => { const on = mode === 'all'; stop(); if (!on) { setFree(false); if (cur === stage.cuts.at(-1) && lt >= len(cur) - .05) go(stage.cuts[0]); mode = 'all'; $('all').textContent = '止める'; } };
   $('slow').onclick = () => { rate = rate === 1 ? .3 : 1; press($('slow'), rate < 1); };
-  const seek = s => { stop(); s = Math.min(59.99, Math.max(0, s)); const c = stage.cuts.find(c => s < c.t[1]); if (c !== cur) { setFree(false); go(c); } lt = s - c.t[0]; };
+  const seek = s => { stop(); s = Math.min(stage.cuts.at(-1).t[1] - .01, Math.max(0, s)); const c = stage.cuts.find(c => s < c.t[1]); if (c !== cur) { setFree(false); go(c); } lt = s - c.t[0]; };
   $('bk').onclick = () => seek(cur.t[0] + lt - 1 / 30); $('fw').onclick = () => seek(cur.t[0] + lt + 1 / 30); $('seek').oninput = e => seek(+e.target.value);
   $('free').onclick = () => { stop(); setFree(!frees); };
   $('cmp').onclick = () => { const v = $('sb').hidden = !$('sb').hidden; $('sb').style.display = v ? 'none' : ''; press($('cmp'), !v); };

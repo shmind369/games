@@ -9,3 +9,6 @@ page/camera.json
 *.png.tmp
 p_*.png
 __pycache__/
+anim/snd/
+anim/ev.json
+anim/ev2.json
