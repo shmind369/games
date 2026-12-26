@@ -1,0 +1,18 @@
+{
+ "title": "牛若丸 vs 弁慶 オープニング",
+ "fps": 30,
+ "first_frame": 0,
+ "cuts": [
+  {"id": "OP01", "name": "夜空(月)", "frames": 120},
+  {"id": "OP02", "name": "場所提示", "frames": 60},
+  {"id": "OP03", "name": "弁慶(導入)", "frames": 120},
+  {"id": "OP04", "name": "牛若丸の登場", "frames": 120},
+  {"id": "OP05", "name": "牛若丸(中寄り)", "frames": 180},
+  {"id": "OP06", "name": "弁慶の気配", "frames": 120},
+  {"id": "OP07", "name": "立ち上がる", "frames": 120},
+  {"id": "OP08", "name": "接近", "frames": 120},
+  {"id": "OP09", "name": "対峙(引き)", "frames": 180},
+  {"id": "OP10", "name": "構え(牛若丸)", "frames": 120},
+  {"id": "OP11", "name": "構え(弁慶)", "frames": 120}
+ ]
+}

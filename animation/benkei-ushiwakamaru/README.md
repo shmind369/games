@@ -35,6 +35,12 @@ npm run duel:movie   # 動画を書き出す
 npm run duel:test    # 確認ページのテスト
 ```
 
+### 決闘の更新と確認用映像
+
+- カット04(速い走り込み)とカット06(左インローキック)を作り直しました。カット06の牛若丸は、2人用モーションエディタで直したキー `duel/anim/edit/cut06.json` を `duel/anim/edit.mjs` で重ねています。
+- `duel/review/` は、確認用映像のカット表(`cuts.json`)と、2人用モーションエディタで開ける各カットの動き(`edit/`)です。オープニングのカット表は `full/cuts_opening.json`(番号は OP01〜OP11)。
+- 番号入りの映像は `python3 ../../tools/review-overlay/review.py render duel/review/cuts.json 完成映像.mp4` で作ります。
+
 ## 使い方
 
 ```

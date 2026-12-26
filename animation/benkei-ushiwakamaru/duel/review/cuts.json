@@ -1,0 +1,31 @@
+{
+ "title": "牛若丸 vs 弁慶 決闘",
+ "fps": 30,
+ "first_frame": 0,
+ "cuts": [
+  {"id": "01", "name": "対峙", "frames": 180, "edit": "edit/Duel_Cut01.json"},
+  {"id": "02", "name": "弁慶の気迫", "frames": 180, "edit": "edit/Duel_Cut02.json"},
+  {"id": "03", "name": "牛若の決意", "frames": 120, "edit": "edit/Duel_Cut03.json"},
+  {"id": "04", "name": "仕掛け", "frames": 180, "edit": "edit/Duel_Cut04.json"},
+  {"id": "05", "name": "迎撃", "frames": 180, "edit": "edit/Duel_Cut05.json"},
+  {"id": "06", "name": "すり抜け", "frames": 120, "edit": "edit/Duel_Cut06.json"},
+  {"id": "07", "name": "返し", "frames": 120, "edit": "edit/Duel_Cut07.json"},
+  {"id": "08", "name": "距離を取る", "frames": 120, "edit": "edit/Duel_Cut08.json"},
+  {"id": "09", "name": "間合いの確認", "frames": 180, "edit": "edit/Duel_Cut09.json"},
+  {"id": "10", "name": "再び攻め合い", "frames": 180, "edit": "edit/Duel_Cut10.json"},
+  {"id": "11", "name": "連続のかわし", "frames": 180, "edit": "edit/Duel_Cut11.json"},
+  {"id": "12", "name": "弁慶の連撃", "frames": 180, "edit": "edit/Duel_Cut12.json"},
+  {"id": "13", "name": "高さの利用", "frames": 180, "edit": "edit/Duel_Cut13.json"},
+  {"id": "14", "name": "上からの攻め", "frames": 180, "edit": "edit/Duel_Cut14.json"},
+  {"id": "15", "name": "受け止める", "frames": 120, "edit": "edit/Duel_Cut15.json"},
+  {"id": "16", "name": "力の差", "frames": 180, "edit": "edit/Duel_Cut16.json"},
+  {"id": "17", "name": "体勢の崩れ", "frames": 120, "edit": "edit/Duel_Cut17.json"},
+  {"id": "18", "name": "立て直し", "frames": 180, "edit": "edit/Duel_Cut18.json"},
+  {"id": "19", "name": "最後の仕掛け", "frames": 300, "edit": "edit/Duel_Cut19.json"},
+  {"id": "20", "name": "激しい攻防", "frames": 300, "edit": "edit/Duel_Cut20.json"},
+  {"id": "21", "name": "大きな隙", "frames": 180, "edit": "edit/Duel_Cut21.json"},
+  {"id": "22", "name": "回り込み", "frames": 240, "edit": "edit/Duel_Cut22.json"},
+  {"id": "23", "name": "決着", "frames": 360, "edit": "edit/Duel_Cut23.json"},
+  {"id": "24", "name": "終幕", "frames": 240, "edit": "edit/Duel_Cut24.json"}
+ ]
+}
