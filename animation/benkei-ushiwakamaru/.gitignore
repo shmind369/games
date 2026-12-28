@@ -21,3 +21,14 @@ duel/anim/s/
 duel/anim/ev3.json
 duel/anim/p_*.png
 duel/p_*.png
+
+v10/*/page/*.glb
+v10/*/page/camera.json
+v10/opening/b12/
+v10/**/v/
+v10/**/snd/
+v10/**/snd10/
+v10/**/ev*.json
+v10/**/*_gen.py
+v10/*.wav
+v10/out/

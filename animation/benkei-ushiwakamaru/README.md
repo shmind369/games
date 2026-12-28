@@ -41,6 +41,10 @@ npm run duel:test    # 確認ページのテスト
 - `duel/review/` は、確認用映像のカット表(`cuts.json`)と、2人用モーションエディタで開ける各カットの動き(`edit/`)です。オープニングのカット表は `full/cuts_opening.json`(番号は OP01〜OP11)。
 - 番号入りの映像は `python3 ../../tools/review-overlay/review.py render duel/review/cuts.json 完成映像.mp4` で作ります。
 
+## 最新の通し版 v10(3分10秒、体力ゲージなし)
+
+`v10/` が今の完成版です。冒頭11カット(48秒)と決闘(142秒)を1本にしています。上の `anim/` と `duel/` は、比較のために残した前の版です。詳しくは `v10/README.md`。
+
 ## 使い方
 
 ```

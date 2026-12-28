@@ -40,7 +40,7 @@ class Cuts:
     def tc(s, n): ms = round(n * 1000 / s.fps); return f'{ms//3600000:02d}:{ms//60000%60:02d}:{ms//1000%60:02d}.{ms%1000:03d}'
     def fields(s, n):
         c = s.cut_of(n); fps = str(s.fps) if s.fps.denominator == 1 else f'{float(s.fps):.3f}'
-        return [('CUT', f"{c['id']} / {s.count:02d}"), ('FRAME', f"{n-c['start']+s.first:03d} / {c['frames']:03d}"), ('TIME', s.tc(n)), ('FPS', fps)]
+        return [('CUT', f"{c['id']} / {c.get('of', s.count):02d}"), ('FRAME', f"{n-c['start']+s.first:03d} / {c['frames']:03d}"), ('TIME', s.tc(n)), ('FPS', fps)]
 
 def probe(v):
     r = json.loads(subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-count_packets', '-show_entries', 'stream=width,height,r_frame_rate,nb_read_packets', '-of', 'json', v], capture_output=True, text=True, check=True).stdout)['streams'][0]
