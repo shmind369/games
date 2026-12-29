@@ -1206,7 +1206,7 @@ function updateBoneDisplay() {
     boneHandleWorldPosition(b, boneTmpPos);
     m.position.copy(boneTmpPos);
     const selected = b === selectedBone;
-    m.userData.baseScale = selected ? PROXY_RADIUS * 0.62 : PROXY_RADIUS * 0.4; // 大きさはfitHandlesToViewで決める
+    m.userData.baseScale = selected ? PROXY_RADIUS * 0.31 : PROXY_RADIUS * 0.2; // 大きさはfitHandlesToViewで決める
     m.material = selected ? boneMarkerSelMat : boneMarkerMat;
   }
   if (boneLines) {
