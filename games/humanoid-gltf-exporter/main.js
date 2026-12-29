@@ -1125,6 +1125,12 @@ let boneHitProxies = [];
 const BONE_DISPLAY_KEY = "humanoid-gltf-exporter.boneDisplay";
 let boneDisplayOn = false;
 try { boneDisplayOn = localStorage.getItem(BONE_DISPLAY_KEY) === "on"; } catch (e) { /* 保存できない環境ではOFFのまま */ }
+// 印の大きさ(%)。設定メニューのスライダーで変え、端末に保存する。100が標準
+const BONE_DOT_SIZE_KEY = "humanoid-gltf-exporter.boneDotSize";
+const BONE_DOT_SIZE_MIN = 25, BONE_DOT_SIZE_MAX = 300, BONE_DOT_SIZE_DEFAULT = 100;
+const cleanBoneDotSize = (v) => (Number.isFinite(v) && v > 0 ? THREE.MathUtils.clamp(v, BONE_DOT_SIZE_MIN, BONE_DOT_SIZE_MAX) : BONE_DOT_SIZE_DEFAULT);
+let boneDotSize = BONE_DOT_SIZE_DEFAULT;
+try { boneDotSize = cleanBoneDotSize(parseFloat(localStorage.getItem(BONE_DOT_SIZE_KEY))); } catch (e) { /* 標準のまま */ }
 const BONE_HIT_SCALE_ON = 1.35; // ON中は当たり判定の球をこの倍率に広げる
 // 近くにあるボーン同士の印が重なってタップしにくくならないよう、ON中だけ一部のボーンの
 // 「印と当たり判定」の位置を、レスト姿勢でのワールド座標の方向にずらす(ボーン名で指定)。
@@ -1206,7 +1212,7 @@ function updateBoneDisplay() {
     boneHandleWorldPosition(b, boneTmpPos);
     m.position.copy(boneTmpPos);
     const selected = b === selectedBone;
-    m.userData.baseScale = selected ? PROXY_RADIUS * 0.31 : PROXY_RADIUS * 0.2; // 大きさはfitHandlesToViewで決める
+    m.userData.baseScale = PROXY_RADIUS * (selected ? 0.31 : 0.2) * (boneDotSize / 100); // 大きさはfitHandlesToViewで決める
     m.material = selected ? boneMarkerSelMat : boneMarkerMat;
   }
   if (boneLines) {
@@ -3943,6 +3949,24 @@ groundHeightEl.addEventListener("change", () => {
   setGroundSettings({ height: Number.isFinite(v) ? Math.max(-5, Math.min(5, v)) : 0 });
 });
 syncGroundUI();
+
+// ボーンの印(水色ボール)の大きさ
+const boneDotSizeEl = document.getElementById("boneDotSize");
+const boneDotSizeOutEl = document.getElementById("boneDotSizeOut");
+function setBoneDotSize(v) {
+  boneDotSize = cleanBoneDotSize(v);
+  try { localStorage.setItem(BONE_DOT_SIZE_KEY, String(boneDotSize)); } catch (e) { /* 動作には影響しない */ }
+  syncBoneDotSizeUI();
+}
+function syncBoneDotSizeUI() {
+  boneDotSizeEl.value = String(boneDotSize);
+  boneDotSizeOutEl.textContent = `${boneDotSize}%`;
+}
+boneDotSizeEl.addEventListener("pointerdown", () => settingsMenuEl.classList.add("peek"));
+for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, () => settingsMenuEl.classList.remove("peek"));
+boneDotSizeEl.addEventListener("input", () => setBoneDotSize(parseFloat(boneDotSizeEl.value)));
+document.getElementById("boneDotSizeReset").addEventListener("click", () => setBoneDotSize(BONE_DOT_SIZE_DEFAULT));
+syncBoneDotSizeUI();
 
 animLoadBtn.addEventListener("click", () => {
   closeFileMenu();
