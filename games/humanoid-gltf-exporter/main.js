@@ -40,7 +40,9 @@ camera.position.set(0, 1.3, 3.2);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 1.0, 0);
 controls.enableDamping = true;
-controls.minDistance = 1.2;
+// どこまで近寄れるか(注視点までの距離、m)。顔や手が画面いっぱいになるまで寄れるよう短くしてある
+const FREE_MIN_DISTANCE = 0.25;
+controls.minDistance = FREE_MIN_DISTANCE;
 controls.maxDistance = 6;
 controls.update();
 
@@ -164,7 +166,7 @@ function applyViewFraming(targetY, sideHalfHeight, topHalfSize) {
     : Math.max(sideHalfHeight, topHalfSize) * 1.8 + 1.0;
   camera.near = viewOnlyMode ? freeDistance * 0.005 : 0.1;
   camera.far = viewOnlyMode ? freeDistance * 40 : 100;
-  controls.minDistance = viewOnlyMode ? freeDistance * 0.1 : 1.2;
+  controls.minDistance = viewOnlyMode ? freeDistance * 0.05 : FREE_MIN_DISTANCE;
   controls.maxDistance = viewOnlyMode ? freeDistance * 4 : 6;
   camera.position.set(0, VIEW_TARGET_Y + sideHalfHeight * 0.15, freeDistance);
   camera.updateProjectionMatrix();
@@ -963,6 +965,23 @@ function easyAxisForView(viewKey) {
   return null; // free: 制限なし(3軸とも有効)
 }
 
+// 近寄ったときに回転リング・ボーンの印・IKのハンドルが画面をふさがないよう、ビューごとに小さくする。
+// 以前の最接近(距離1.2m)より離れているとき、正投影ビューの拡大が3倍までのときは、大きさを変えない
+const HANDLE_FULL_DISTANCE = 1.2, HANDLE_FULL_ZOOM = 3;
+const _fitV = new THREE.Vector3(), _fitDir = new THREE.Vector3();
+function handleFit(viewKey, worldPos) {
+  const cam = camerasByKey[viewKey];
+  if (cam.isOrthographicCamera) return Math.min(1, HANDLE_FULL_ZOOM / cam.zoom);
+  const depth = _fitV.copy(worldPos).sub(cam.position).dot(cam.getWorldDirection(_fitDir));
+  return THREE.MathUtils.clamp(depth / HANDLE_FULL_DISTANCE, 0.02, 1);
+}
+function fitHandlesToView(viewKey) { // 描画と当たり判定の直前に呼ぶ
+  const fit = (o) => { o.scale.setScalar((o.userData.baseScale || 1) * handleFit(viewKey, o.position)); o.updateMatrixWorld(true); };
+  if (selectionGizmo.visible) fit(selectionGizmo);
+  if (boneDisplayGroup.visible) boneMarkers.forEach(fit);
+  for (const n of IK_NAMES) if (isIK(n)) { const h = ikHandles[n]; [h.target, h.pole, h.hitT, h.hitP].forEach(fit); }
+}
+
 function updateGizmoTransform() {
   if (!selectedBone) {
     selectionGizmo.visible = false;
@@ -1187,7 +1206,7 @@ function updateBoneDisplay() {
     boneHandleWorldPosition(b, boneTmpPos);
     m.position.copy(boneTmpPos);
     const selected = b === selectedBone;
-    m.scale.setScalar(selected ? PROXY_RADIUS * 0.62 : PROXY_RADIUS * 0.4);
+    m.userData.baseScale = selected ? PROXY_RADIUS * 0.62 : PROXY_RADIUS * 0.4; // 大きさはfitHandlesToViewで決める
     m.material = selected ? boneMarkerSelMat : boneMarkerMat;
   }
   if (boneLines) {
@@ -1606,14 +1625,15 @@ function ikUpdateHandles() {
     h.line.geometry.setFromPoints([mid, P]); h.line.computeLineDistances();
     const selT = ikSelected && ikSelected.limb === n && ikSelected.kind === "target";
     const selP = ikSelected && ikSelected.limb === n && ikSelected.kind === "pole";
-    h.target.material.color.setHex(selT ? IK_SEL_COLOR : IK_TARGET_COLOR); h.target.scale.setScalar(selT ? 1.25 : 1);
-    h.pole.material.color.setHex(selP ? IK_SEL_COLOR : IK_POLE_COLOR); h.pole.scale.setScalar(selP ? 1.3 : 1);
+    h.target.material.color.setHex(selT ? IK_SEL_COLOR : IK_TARGET_COLOR); h.target.userData.baseScale = selT ? 1.25 : 1; // 大きさはfitHandlesToViewで決める
+    h.pole.material.color.setHex(selP ? IK_SEL_COLOR : IK_POLE_COLOR); h.pole.userData.baseScale = selP ? 1.3 : 1;
   }
 }
 function ikPickHandle(clientX, clientY) {
   const hits = IK_NAMES.filter(isIK).flatMap((n) => [ikHandles[n].hitT, ikHandles[n].hitP]);
   if (hits.length === 0) return null;
   setRaycasterFromClient(clientX, clientY, viewAt(clientX, clientY));
+  fitHandlesToView(viewAt(clientX, clientY));
   const res = raycaster.intersectObjects(hits, false);
   if (res.length === 0) return null;
   // レイにいちばん近いハンドル(重なっているとき、見えている中心を狙ったほうを選ぶ)
@@ -2502,6 +2522,7 @@ function pickGizmoRingAt(clientX, clientY) {
   if (!selectedBone) return null;
   const viewKey = viewAt(clientX, clientY);
   setRaycasterFromClient(clientX, clientY, viewKey);
+  fitHandlesToView(viewKey);
   const rings = activeGizmoRings(viewKey);
   if (elbowPair(selectedBone)) {
     // Compare projected centerlines rather than overlapping thick hit-proxies.
@@ -2565,7 +2586,7 @@ function screenAngleAround(center, clientX, clientY, key) {
 // ・パソコンでは、TOP/FRONT/LEFTでマウスホイールによるズームもできる
 const activePointers = new Map(); // pointerId -> { x, y, view }
 let pinch = null; // { ids:[a, b], view, prevDist, prevMidX, prevMidY }
-const ORTHO_ZOOM_MIN = 0.4, ORTHO_ZOOM_MAX = 10;
+const ORTHO_ZOOM_MIN = 0.4, ORTHO_ZOOM_MAX = 20;
 const NO_REFERENCE = new THREE.Vector3();
 
 function pinchEligible(view) {
@@ -4166,6 +4187,11 @@ function render() {
   updateBoneDisplay();
   if (!morphPanel.hidden) syncFingerSlider(); // 再生・コマ送り・Undoで変わった指の値をスライダーに映す
   controls.update();
+  // 近寄ったときは、手前のモデルが切り取られないようクリップ面も近づける(離れているときは従来どおり0.1)
+  if (!viewOnlyMode) {
+    const near = THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) * 0.05, 0.01, 0.1);
+    if (near !== camera.near) { camera.near = near; camera.updateProjectionMatrix(); }
+  }
 
   const canvasH = canvas.clientHeight || window.innerHeight;
   renderer.setScissorTest(true);
@@ -4174,6 +4200,7 @@ function render() {
     const glY = canvasH - (rect.y + rect.h); // Three.jsのビューポートは左下原点のため、Y座標を反転する
     renderer.setViewport(rect.x, glY, rect.w, rect.h);
     renderer.setScissor(rect.x, glY, rect.w, rect.h);
+    fitHandlesToView(key);
     renderer.render(scene, camerasByKey[key]);
   }
   renderer.setScissorTest(false);
