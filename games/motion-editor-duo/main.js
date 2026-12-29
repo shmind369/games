@@ -40,7 +40,8 @@ camera.position.set(0, 1.3, 3.2);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 1.0, 0);
 controls.enableDamping = true;
-controls.minDistance = 1.2;
+const FREE_MIN_DISTANCE = 0.25; // 手先や顔まで寄れる距離
+controls.minDistance = FREE_MIN_DISTANCE;
 controls.maxDistance = 6;
 controls.update();
 
@@ -150,7 +151,7 @@ function fitViewToActors() {
   const t = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
   const dist = Math.max(viewHalf.y, viewHalf.x / camera.aspect) / t + size.z / 2;
   controls.target.copy(viewCenter);
-  controls.minDistance = 0.6;
+  controls.minDistance = FREE_MIN_DISTANCE;
   controls.maxDistance = Math.max(14, dist * 3);
   camera.far = Math.max(100, dist * 10);
   camera.position.set(viewCenter.x, viewCenter.y + viewHalf.y * 0.15, viewCenter.z + dist);
@@ -776,6 +777,23 @@ function easyAxisForView(viewKey) {
   return null; // free: 制限なし(3軸とも有効)
 }
 
+// 近寄ったときに回転リング・ボーンの印・IKのハンドルが画面をふさがないよう、ビューごとに小さくする。
+// 距離1.2mより離れているとき、正投影ビューの拡大が3倍までのときは、大きさを変えない
+const HANDLE_FULL_DISTANCE = 1.2, HANDLE_FULL_ZOOM = 3;
+const _fitV = new THREE.Vector3(), _fitDir = new THREE.Vector3();
+function handleFit(viewKey, worldPos) {
+  const cam = camerasByKey[viewKey];
+  if (cam.isOrthographicCamera) return Math.min(1, HANDLE_FULL_ZOOM / cam.zoom);
+  const depth = _fitV.copy(worldPos).sub(cam.position).dot(cam.getWorldDirection(_fitDir));
+  return THREE.MathUtils.clamp(depth / HANDLE_FULL_DISTANCE, 0.02, 1);
+}
+function fitHandlesToView(viewKey) { // 描画と当たり判定の直前に呼ぶ
+  const fit = (o) => { o.scale.setScalar((o.userData.baseScale || 1) * handleFit(viewKey, o.position)); o.updateMatrixWorld(true); };
+  if (selectionGizmo.visible) fit(selectionGizmo);
+  if (boneDisplayGroup.visible) boneMarkers.forEach(fit);
+  for (const n of IK_NAMES) if (isIK(n)) { const h = ikHandles[n]; [h.target, h.pole, h.hitT, h.hitP].forEach(fit); }
+}
+
 function updateGizmoTransform() {
   if (!selectedBone) {
     selectionGizmo.visible = false;
@@ -919,6 +937,12 @@ let boneHitProxies = [];
 const BONE_DISPLAY_KEY = "motion-editor-duo.boneDisplay";
 let boneDisplayOn = false;
 try { boneDisplayOn = localStorage.getItem(BONE_DISPLAY_KEY) === "on"; } catch (e) { /* 保存できない環境ではOFFのまま */ }
+// 印の大きさ(%)。設定メニューのスライダーで変え、端末に保存する。100が標準
+const BONE_DOT_SIZE_KEY = "motion-editor-duo.boneDotSize";
+const BONE_DOT_SIZE_MIN = 25, BONE_DOT_SIZE_MAX = 300, BONE_DOT_SIZE_DEFAULT = 100;
+const cleanBoneDotSize = (v) => (Number.isFinite(v) && v > 0 ? THREE.MathUtils.clamp(v, BONE_DOT_SIZE_MIN, BONE_DOT_SIZE_MAX) : BONE_DOT_SIZE_DEFAULT);
+let boneDotSize = BONE_DOT_SIZE_DEFAULT;
+try { boneDotSize = cleanBoneDotSize(parseFloat(localStorage.getItem(BONE_DOT_SIZE_KEY))); } catch (e) { /* 標準のまま */ }
 const BONE_HIT_SCALE_ON = 1.35; // ON中は当たり判定の球をこの倍率に広げる
 // 近くにあるボーン同士の印が重なってタップしにくくならないよう、ON中だけ一部のボーンの
 // 「印と当たり判定」の位置を、レスト姿勢でのワールド座標の方向にずらす(ボーン名で指定)。
@@ -1004,7 +1028,7 @@ function updateBoneDisplay() {
     boneHandleWorldPosition(b, boneTmpPos);
     m.position.copy(boneTmpPos);
     const selected = b === selectedBone;
-    m.scale.setScalar(selected ? PROXY_RADIUS * 0.62 : PROXY_RADIUS * 0.4);
+    m.userData.baseScale = PROXY_RADIUS * (selected ? 0.31 : 0.2) * (boneDotSize / 100); // 大きさはfitHandlesToViewで決める
     m.material = selected ? boneMarkerSelMat : boneMarkerMat;
   }
   if (boneLines) {
@@ -1429,14 +1453,15 @@ function ikUpdateHandles() {
     h.line.geometry.setFromPoints([mid, P]); h.line.computeLineDistances();
     const selT = ikSelected && ikSelected.limb === n && ikSelected.kind === "target";
     const selP = ikSelected && ikSelected.limb === n && ikSelected.kind === "pole";
-    h.target.material.color.setHex(selT ? IK_SEL_COLOR : IK_TARGET_COLOR); h.target.scale.setScalar(selT ? 1.25 : 1);
-    h.pole.material.color.setHex(selP ? IK_SEL_COLOR : IK_POLE_COLOR); h.pole.scale.setScalar(selP ? 1.3 : 1);
+    h.target.material.color.setHex(selT ? IK_SEL_COLOR : IK_TARGET_COLOR); h.target.userData.baseScale = selT ? 1.25 : 1; // 大きさはfitHandlesToViewで決める
+    h.pole.material.color.setHex(selP ? IK_SEL_COLOR : IK_POLE_COLOR); h.pole.userData.baseScale = selP ? 1.3 : 1;
   }
 }
 function ikPickHandle(clientX, clientY) {
   const hits = IK_NAMES.filter(isIK).flatMap((n) => [ikHandles[n].hitT, ikHandles[n].hitP]);
   if (hits.length === 0) return null;
   setRaycasterFromClient(clientX, clientY, viewAt(clientX, clientY));
+  fitHandlesToView(viewAt(clientX, clientY));
   const res = raycaster.intersectObjects(hits, false);
   if (res.length === 0) return null;
   // レイにいちばん近いハンドル(重なっているとき、見えている中心を狙ったほうを選ぶ)
@@ -2332,6 +2357,7 @@ function pickGizmoRingAt(clientX, clientY) {
   if (!selectedBone) return null;
   const viewKey = viewAt(clientX, clientY);
   setRaycasterFromClient(clientX, clientY, viewKey);
+  fitHandlesToView(viewKey);
   const rings = activeGizmoRings(viewKey);
   if (elbowPair(selectedBone)) {
     // Compare projected centerlines rather than overlapping thick hit-proxies.
@@ -2389,18 +2415,33 @@ function screenAngleAround(center, clientX, clientY, key) {
 // ・指の中点の下にある世界の点が動かないようにズームする(指を置いた場所が拡大の中心)
 // ・2本目の指が置かれた時点で、1本目の指で始まっていた操作(ギズモのリング回転・
 //   MOVEのドラッグ・タップ選択)は中止し、離したときもタップとして扱わない
-// ・FREE CAMERAは、OrbitControlsが有効なとき(ボーン未選択のPOSE)はそちらに任せる。
-//   ボーン選択中・MOVE中はOrbitControlsが無効なので、同じ操作を下のコードで行う
-//   (ピンチ=カメラ距離、2本指スワイプ=注視点とカメラの平行移動)
-// ・パソコンでは、TOP/FRONT/LEFTでマウスホイールによるズームもできる
+// ・FREE CAMERAも同じ。視点の中心は2人のあいだにあり、OrbitControlsのピンチでは
+//   誰もいない場所へ寄ってしまうため、2本指の操作は下のコードで行う(1本指の回転はOrbitControls)
+// ・パソコンでは、TOP/FRONT/LEFTでマウスホイールによるズームもできる(FREE CAMERAも同じ)
 const activePointers = new Map(); // pointerId -> { x, y, view }
+const orbitPointers = new Set(); // OrbitControlsが受け取ったままの指。離したことをOrbitControlsにも伝える
 let pinch = null; // { ids:[a, b], view, prevDist, prevMidX, prevMidY }
-const ORTHO_ZOOM_MIN = 0.4, ORTHO_ZOOM_MAX = 10;
+const ORTHO_ZOOM_MIN = 0.4, ORTHO_ZOOM_MAX = 20;
 const NO_REFERENCE = new THREE.Vector3();
 
 function pinchEligible(view) {
   if (view !== "free") return true;
-  return !!selectedBone;
+  return !!selectedBone || controls.enabled;
+}
+
+// 指(マウス)の近くの関節と同じ奥行きへ、注視点を視線に沿って動かす。見た目は変わらず、
+// 続けて寄ったときに、その関節が指の下からずれない。近くに関節がなければ何もしない
+function anchorFreeZoom(clientX, clientY) {
+  setRaycasterFromClient(clientX, clientY, "free");
+  const ray = raycaster.ray, dir = camera.getWorldDirection(new THREE.Vector3()), v = new THREE.Vector3();
+  let best = 0.2, depth = 0;
+  forEachActor(() => {
+    for (const b of allBones) {
+      const d = ray.distanceToPoint(b.getWorldPosition(v)), z = v.sub(camera.position).dot(dir);
+      if (d < best && z > controls.minDistance) { best = d; depth = z; }
+    }
+  });
+  if (depth) controls.target.copy(camera.position).addScaledVector(dir, depth);
 }
 
 // 1本目の指で始まっていた操作を中止する(ギズモのリングを回していた場合は、
@@ -2450,12 +2491,17 @@ function applyPinchGesture(view, ratio, mx, my, dmx, dmy) {
     }
     clampOrthoPan(view);
   } else {
-    // FREE CAMERA(透視投影): ピンチ=注視点までの距離、2本指スワイプ=注視点ごと平行移動
+    // FREE CAMERA(透視投影): ピンチ=指の中点へ寄る(離れる)、2本指スワイプ=注視点ごと平行移動
     const delta = screenDeltaToWorld(view, dmx, dmy, controls.target);
     camera.position.sub(delta);
     controls.target.sub(delta);
     const offset = camera.position.clone().sub(controls.target);
     const dist = THREE.MathUtils.clamp(offset.length() / ratio, controls.minDistance, controls.maxDistance);
+    // 指の中点の下にある点(注視点と同じ奥行き)が動かないよう、注視点もその点へ近づける
+    const rect = canvas.getBoundingClientRect();
+    const halfH = offset.length() * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * (1 - dist / offset.length());
+    const ndcX = ((mx - rect.left - vp.x) / vp.w) * 2 - 1, ndcY = -(((my - rect.top - vp.y) / vp.h) * 2 - 1);
+    controls.target.add(new THREE.Vector3(ndcX * halfH * camera.aspect, ndcY * halfH, 0).applyQuaternion(camera.quaternion));
     camera.position.copy(controls.target).add(offset.setLength(dist));
     controls.update();
   }
@@ -2470,8 +2516,11 @@ canvas.addEventListener("pointerdown", (evt) => {
   const same = [...activePointers.entries()].filter(([, p]) => p.view === view);
   if (same.length !== 2) return;
   const [[idA, a], [idB, b]] = same;
+  const orbitId = view === "free" && controls.enabled ? idA : null; // 1本目の指でOrbitControlsが回転を始めている
   abortSingleTouchActions();
   setActiveView(view);
+  if (view === "free") anchorFreeZoom((a.x + b.x) / 2, (a.y + b.y) / 2);
+  if (orbitId !== null) orbitPointers.add(orbitId);
   pinch = { ids: [idA, idB], view, prevDist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), prevMidX: (a.x + b.x) / 2, prevMidY: (a.y + b.y) / 2 };
   evt.stopImmediatePropagation(); // 2本目の指のpointerdownを、タップ選択・リング判定へ渡さない
 }, { capture: true });
@@ -2492,24 +2541,27 @@ canvas.addEventListener("pointermove", (evt) => {
 }, { capture: true });
 
 function onPinchPointerEnd(evt) {
+  const toOrbit = orbitPointers.delete(evt.pointerId);
   if (!activePointers.delete(evt.pointerId)) return;
   if (pinch && pinch.ids.includes(evt.pointerId)) {
     pinch = null;
-    evt.stopImmediatePropagation(); // 指を離したときも、タップとして扱わない
+    if (!toOrbit) evt.stopImmediatePropagation(); // 指を離したときも、タップとして扱わない
   }
 }
 canvas.addEventListener("pointerup", onPinchPointerEnd, { capture: true });
 canvas.addEventListener("pointercancel", onPinchPointerEnd, { capture: true });
 
+let lastWheelTime = -Infinity;
 canvas.addEventListener("wheel", (evt) => {
   const view = viewAt(evt.clientX, evt.clientY);
-  if (view === "free") return; // OrbitControlsに任せる
   evt.preventDefault();
-  const cam = camerasByKey[view];
+  evt.stopImmediatePropagation(); // OrbitControlsにもFREE CAMERAを拡大させない
   const ratio = Math.exp(-evt.deltaY * 0.0015);
-  if (cam.zoom * ratio === cam.zoom) return;
+  if (ratio === 1) return;
+  if (view === "free" && evt.timeStamp - lastWheelTime > 300) anchorFreeZoom(evt.clientX, evt.clientY); // 回し始めだけ
+  lastWheelTime = evt.timeStamp;
   applyPinchGesture(view, ratio, evt.clientX, evt.clientY, 0, 0);
-}, { passive: false });
+}, { passive: false, capture: true });
 
 // キャプチャフェーズで先に実行し、(1)タップされたビューをアクティブビューにする、
 // (2)FREE CAMERA以外の象限でのドラッグがOrbitControlsを動かさないようにする。
@@ -3941,6 +3993,24 @@ groundHeightEl.addEventListener("change", () => {
 });
 syncGroundUI();
 
+// ボーンの印(水色ボール)の大きさ
+const boneDotSizeEl = document.getElementById("boneDotSize");
+const boneDotSizeOutEl = document.getElementById("boneDotSizeOut");
+function setBoneDotSize(v) {
+  boneDotSize = cleanBoneDotSize(v);
+  try { localStorage.setItem(BONE_DOT_SIZE_KEY, String(boneDotSize)); } catch (e) { /* 動作には影響しない */ }
+  syncBoneDotSizeUI();
+}
+function syncBoneDotSizeUI() {
+  boneDotSizeEl.value = String(boneDotSize);
+  boneDotSizeOutEl.textContent = `${boneDotSize}%`;
+}
+boneDotSizeEl.addEventListener("pointerdown", () => settingsMenuEl.classList.add("peek"));
+for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, () => settingsMenuEl.classList.remove("peek"));
+boneDotSizeEl.addEventListener("input", () => setBoneDotSize(parseFloat(boneDotSizeEl.value)));
+document.getElementById("boneDotSizeReset").addEventListener("click", () => setBoneDotSize(BONE_DOT_SIZE_DEFAULT));
+syncBoneDotSizeUI();
+
 animLoadBtn.addEventListener("click", () => {
   closeFileMenu();
   const anim = animations.find((a) => a.name === animSelectEl.value);
@@ -4614,6 +4684,9 @@ function render() {
   updateEditorVisibility();
   if (!morphPanel.hidden) syncFingerSlider(); // 再生・コマ送り・Undoで変わった指の値をスライダーに映す
   controls.update();
+  // 近寄ったときは、手前のモデルが切り取られないようクリップ面も近づける(離れているときは0.1)
+  const near = THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) * 0.05, 0.01, 0.1);
+  if (near !== camera.near) { camera.near = near; camera.updateProjectionMatrix(); }
 
   const canvasH = canvas.clientHeight || window.innerHeight;
   renderer.setScissorTest(true);
@@ -4622,6 +4695,7 @@ function render() {
     const glY = canvasH - (rect.y + rect.h); // Three.jsのビューポートは左下原点のため、Y座標を反転する
     renderer.setViewport(rect.x, glY, rect.w, rect.h);
     renderer.setScissor(rect.x, glY, rect.w, rect.h);
+    fitHandlesToView(key);
     renderer.render(scene, camerasByKey[key]);
   }
   renderer.setScissorTest(false);
