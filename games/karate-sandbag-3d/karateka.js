@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from '../hanging-sandbag-3d/vendor/loaders/GLTFLoader.js';
 import { Boxer, BOXER, rotateBoneWorld, solveLegIK } from './boxer.js';
 import { DRIVER, FIST } from './rig.js';
+import { KickMotion } from './kick.js';
 
 const FIST_R = 0.05;       // 拳の厚み [m](表面で止める位置)
 const BODY_GAP = 0.2;      // 踏み込んだとき、体の中心とバッグの表面の間に残す距離 [m]
@@ -41,14 +42,25 @@ export class Karateka extends Boxer {
       // T字の腕などを、動きの骨格の腕の向きに合わせる
       const seg = key ? [name, side + NEXT[key]] : name.endsWith('Hand') ? [side + 'Forearm', name] : null;
       if (seg) align.setFromUnitVectors(at(K[seg[1]]).sub(at(K[seg[0]])).normalize(), at(this.bones[seg[1]]).sub(at(this.bones[seg[0]])).normalize());
-      return { name, k: K[name], d: this.bones[name], rest: align.multiply(rest) };
+      return { name, leg: /Leg|Foot/.test(name), k: K[name], d: this.bones[name], rest: align.multiply(rest) };
     });
     const legOf = (B) => at(B.LeftUpperLeg).distanceTo(at(B.LeftLowerLeg)) + at(B.LeftLowerLeg).distanceTo(at(B.LeftFoot));
     this.scale = legOf(K) / legOf(this.bones);               // 脚の長さの比
     this.hipK = at(K.Hips); this.hipD = at(this.bones.Hips);
     this.ankK = at(K.LeftFoot).y; this.ankD = at(this.bones.LeftFoot).y;
     this.group.add(body);
+    this.kick = new KickMotion(this);
     this.surface = null;                                      // { p, q, R, H } 今のバッグ(main.js が毎フレーム入れる)
+  }
+
+  /** 蹴る(kind は kick.js の KICKS の名前)。突きの途中なら受け付けない */
+  throwKick(kind) { if (!this.punch) this.kick.start(kind); }
+  throwPunch(kind) { if (!this.kick.now) super.throwPunch(kind); }
+
+  update(dt, now, move, bag) {
+    this.kick.advance(dt);
+    if (this.kick.now) { move = { x: 0, z: 0 }; this.setDodge(null); } // 蹴っている間は、その場で蹴りきる
+    super.update(dt, now, move, bag);
   }
 
   _pose(now, speed) {
@@ -56,6 +68,12 @@ export class Karateka extends Boxer {
     const K = this.kb, s = this.scale;
     this.group.updateMatrixWorld(true);
     this.group.getWorldQuaternion(_gq).invert();
+    // ---- 蹴り: 体の返しと軸足の動き ----
+    let F = null;
+    if (this.kick.now) {
+      const S = this.surface, d = S ? Math.hypot(S.p.x - this.pos.x, S.p.z - this.pos.y) : 0.9;
+      F = this.kick.frame(_gq, d, S ? S.R : 0.18, S ? S.p.y - S.H / 2 : 0, S ? S.p.y + S.H / 2 : 3);
+    }
     // ---- 踏み込みで体がバッグにめり込まないよう、必要な分だけ下げる ----
     let back = 0;
     if (this.surface) {
@@ -68,12 +86,23 @@ export class Karateka extends Boxer {
     // ---- 腰の位置 ----
     this.group.worldToLocal(this.bones.Hips.getWorldPosition(_a));
     let drop = (this.hipD.y - _a.y) * s;
+    if (F) back = 0;                                                            // 蹴りの間合いは軸足の踏み込みで合わせる
     if (drop > SQUAT) drop = SQUAT + (drop - SQUAT) * 0.35;                    // 深いダッキングでも、尻が床に付かない深さで止める
     _a.set(this.hipK.x + _a.x * s, this.hipK.y - drop, this.hipK.z + _a.z * s - back);
+    if (F) {
+      const sup = this.group.worldToLocal(this.bones[(F.S.side === 'L' ? 'Right' : 'Left') + 'Foot'].getWorldPosition(new THREE.Vector3())).multiplyScalar(s);
+      F.sup0 = sup.z; this.kick.place(F, _a, sup);
+    }
     K.Hips.position.copy(K.Hips.parent.worldToLocal(this.group.localToWorld(_a)));
+    const kickSide = F && (F.S.side === 'L' ? 'Left' : 'Right');
     // ---- 骨の向き(親から順に) ----
     for (const m of this.map) {
       m.d.getWorldQuaternion(_q).premultiply(_gq).multiply(m.rest);         // モデル全体の座標系での向き
+      if (F && !m.leg) {
+        _q.premultiply(m.name === 'Hips' ? F.hips : m.name === 'Neck' ? F.neck : m.name === 'Head' ? F.head : F.torso);
+        const part = m.name === kickSide + 'UpperArm' ? 'UpperArm' : m.name === kickSide + 'Forearm' ? 'Forearm' : null;
+        if (part) this.kick.arm(F, part, _q, _a.set(0, 1, 0).applyQuaternion(_q));   // この骨は +Y が手先の向き
+      }
       m.k.parent.getWorldQuaternion(_q2).premultiply(_gq).invert();
       m.k.quaternion.copy(_q2.multiply(_q));
       m.k.updateWorldMatrix(false, false);
@@ -87,10 +116,12 @@ export class Karateka extends Boxer {
       _a.set(_a.x * s, this.ankK + THREE.MathUtils.clamp(_a.y - this.ankD, 0, lift) * s, _a.z * s - back);
       const foot = K[side + 'Foot'];
       foot.getWorldQuaternion(_q);
+      if (F && side !== kickSide) { _q.premultiply(_gq); this.kick.support(F, _a, _q, K[side + 'Toe'].position); _q.premultiply(this.group.getWorldQuaternion(_q2)); }
       solveLegIK(K[side + 'UpperLeg'], K[side + 'LowerLeg'], foot, this.group.localToWorld(_a));
-      this._kneeOut(side, _q, THREE.MathUtils.clamp((drop - 0.12) / 0.16, 0, 1));
+      this._kneeOut(side, _q, THREE.MathUtils.clamp((drop - 0.12) / 0.16, F && side !== kickSide ? F.w : 0, 1));
       foot.quaternion.copy(foot.parent.getWorldQuaternion(_q2).invert().multiply(_q));
     }
+    if (F) this.kick.leg(F, this.group, _gq, this.surface, this._dt || 1 / 60);
     this.body.updateMatrixWorld(true);
     this._stopFists();
   }
@@ -129,6 +160,7 @@ export class Karateka extends Boxer {
 
   /** 当たり判定は、見えている空手家の拳で行う */
   checkHit(...args) {
+    if (this.kick.now || this.kick.hit) return this.kick.takeHit();
     const own = this.bones;
     this.bones = this.kb;
     try { return super.checkHit(...args); } finally { this.bones = own; }

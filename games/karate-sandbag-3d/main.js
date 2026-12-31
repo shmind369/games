@@ -5,6 +5,7 @@ import RAPIER from '../hanging-sandbag-3d/vendor/rapier3d-compat.es.js';
 import { bagConfig, createSim } from './physics.js';
 import { BOXER, DODGES } from './boxer.js';
 import { Karateka } from './karateka.js';
+import { KICKS } from './kick.js';
 import { StickModes } from './stickModes.js';
 import { Sfx } from './sound.js';
 import { buildDojo } from './dojo.js';
@@ -194,18 +195,40 @@ const endStick = (e) => {
 };
 bStick.addEventListener('pointerup', endStick);
 bStick.addEventListener('pointercancel', endStick);
-// ---- 攻撃は 6 つのボタンのみ(移動パッドは移動と回避だけ)----
-const PUNCH_BUTTONS = [['ljabBtn', 'jab'], ['rjabBtn', 'straight'], ['lhookBtn', 'hookL'], ['rhookBtn', 'hookR'], ['lupBtn', 'upperL'], ['rupBtn', 'upperR']];
-const PUNCH_KEYS = { KeyJ: 'jab', KeyZ: 'jab', KeyK: 'straight', KeyX: 'straight', KeyU: 'hookL', KeyI: 'hookR', KeyN: 'upperL', KeyM: 'upperR' };
-for (const [id, kind] of PUNCH_BUTTONS) {
-  const el = document.getElementById(id);
-  el.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); karateka?.throwPunch(kind); });
+// ---- 攻撃は 6 つのボタン。パンチモードとキックモードで、同じ位置のボタンの技が入れ替わる ----
+const ATTACKS = { // [ボタン, パンチ, パンチの表示, キック, キックの表示]
+  ljabBtn: ['jab', 'L JAB', 'highL', 'L\nHIGH'], rjabBtn: ['straight', 'R JAB', 'highR', 'R\nHIGH'],
+  lhookBtn: ['hookL', 'L HOOK', 'midL', 'L\nMIDDLE'], rhookBtn: ['hookR', 'R HOOK', 'midR', 'R\nMIDDLE'],
+  lupBtn: ['upperL', 'L UPPER', 'lowL', 'L\nLOW'], rupBtn: ['upperR', 'R UPPER', 'lowR', 'R\nLOW'],
+};
+const ATTACK_KEYS = { KeyJ: 'ljabBtn', KeyZ: 'ljabBtn', KeyK: 'rjabBtn', KeyX: 'rjabBtn', KeyU: 'lhookBtn', KeyI: 'rhookBtn', KeyN: 'lupBtn', KeyM: 'rupBtn' };
+const MODE_KEY = 'karateSandbag.mode';
+let kickMode = false;
+try { kickMode = localStorage.getItem(MODE_KEY) === 'kick'; } catch { /* 保存できない設定のブラウザ */ }
+const attack = (id) => { const [punch, , kick] = ATTACKS[id]; if (kickMode) karateka?.throwKick(kick); else karateka?.throwPunch(punch); };
+let tipTimer = 0;
+const hideTip = () => { clearTimeout(tipTimer); $('tip').hidden = true; };
+function showMode() {
+  document.body.classList.toggle('kick', kickMode);
+  for (const id in ATTACKS) { $(id).textContent = ATTACKS[id][kickMode ? 3 : 1]; if (kickMode) $(id).setAttribute('aria-label', KICKS[ATTACKS[id][2]].label); else $(id).removeAttribute('aria-label'); }
+  for (const b of $('modeSwitch').children) b.setAttribute('aria-pressed', (b.dataset.mode === 'kick') === kickMode);
 }
+function setKickMode(on) {
+  if (on === kickMode) return;
+  kickMode = on; showMode(); hideTip();
+  if (on && setting.len < 130) { $('tip').hidden = false; tipTimer = setTimeout(hideTip, 7000); }
+  try { localStorage.setItem(MODE_KEY, on ? 'kick' : 'punch'); } catch { /* 保存できない設定のブラウザ */ }
+}
+for (const b of $('modeSwitch').children) b.addEventListener('click', () => setKickMode(b.dataset.mode === 'kick'));
+$('tipBtn').addEventListener('click', () => { change({ len: 150 }); hideTip(); });
+showMode();
+for (const id in ATTACKS) $(id).addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); attack(id); });
 const keys = new Set();
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return; // バッグ設定のつまみの操作中
   keys.add(e.code);
-  if (!e.repeat && PUNCH_KEYS[e.code]) karateka?.throwPunch(PUNCH_KEYS[e.code]);
+  if (!e.repeat && ATTACK_KEYS[e.code]) attack(ATTACK_KEYS[e.code]);
+  if (!e.repeat && e.code === 'KeyC') setKickMode(!kickMode);
   if (e.code.startsWith('Arrow') && e.target.tagName !== 'INPUT') e.preventDefault();
 });
 window.addEventListener('keyup', (e) => {
@@ -282,6 +305,7 @@ function showStickMode(dw) {
     txt = `${stickState.big ? '大きな' : '小さな'}回避: ${DODGES[best].label}`;
   }
   if (karateka?.punch && karateka.combo >= 2) txt = `コンビネーション ${karateka.combo} 発目` + (karateka.combo >= BOXER.comboMax ? '(最大)' : '');
+  if (karateka?.kick.now) txt = karateka.kick.now.spec.label;
   if (bModeEl.textContent !== txt) bModeEl.textContent = txt;
 }
 
@@ -289,7 +313,7 @@ function showStickMode(dw) {
 //  バッグ設定のパネル
 // ============================================================
 const setBtn = $('setBtn'), sheet = $('sheet'), sliders = ['mass', 'len', 'dia'], UNIT = { mass: 'kg', len: 'cm', dia: 'cm' };
-function openSheet(on) { sheet.hidden = !on; setBtn.classList.toggle('on', on); setBtn.setAttribute('aria-expanded', on); }
+function openSheet(on) { if (on) hideTip(); sheet.hidden = !on; setBtn.classList.toggle('on', on); setBtn.setAttribute('aria-expanded', on); }
 function showSetting() {
   for (const b of $('chips').children) b.setAttribute('aria-pressed', b.dataset.m === setting.material);
   for (const k of sliders) { $(k).value = setting[k]; $(k + 'V').textContent = setting[k] + UNIT[k]; }
