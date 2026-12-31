@@ -5,11 +5,11 @@ import RAPIER from '../hanging-sandbag-3d/vendor/rapier3d-compat.es.js';
 import { bagConfig, createSim } from './physics.js';
 import { BOXER, DODGES } from './boxer.js';
 import { Karateka } from './karateka.js';
-import { KICKS } from './kick.js';
+import { KICKS, HIT_STOP } from './kick.js';
 import { StickModes } from './stickModes.js';
 import { Sfx } from './sound.js';
 import { buildDojo } from './dojo.js';
-import { BagView, MATERIALS } from './bag.js';
+import { BagView, MATERIALS, RISE } from './bag.js';
 
 const $ = (id) => document.getElementById(id);
 const fail = (e) => { console.error(e); const l = $('loading'); if (l) l.textContent = '読み込みに失敗しました。電波の良い所でページを開き直してください。'; };
@@ -148,9 +148,12 @@ resize();
 // ============================================================
 const TAP_STRENGTH = 35; // [N·s]
 const _q = new THREE.Quaternion(), raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
-const hitBag = (point, dir, strength, normal, heavy, kind) => {
+let hitStop = 0;
+const hitBag = (point, dir, strength, normal, heavy, kind, slope) => {
   const inv = view.bag.quaternion.clone().invert();
-  view.dent(point.clone().sub(view.bag.position).applyQuaternion(inv), dir.clone().applyQuaternion(inv), strength, KICKS[kind]?.height);
+  view.dent(point.clone().sub(view.bag.position).applyQuaternion(inv), dir.clone().applyQuaternion(inv), strength, KICKS[kind]?.height, slope);
+  view.update(RISE);                       // 当たったその場面から、へこんだ形で見せる
+  if (KICKS[kind]) hitStop = HIT_STOP;     // 蹴りが当たった瞬間は、バッグも一瞬止める
   sim.hit(point, { x: dir.x * strength, y: dir.y * strength, z: dir.z * strength });
   spawnHitFx(point, dir, strength, normal);
   sfx.hit(strength, heavy, MATERIALS[setting.material].sound, setting.mass);
@@ -411,7 +414,8 @@ function frame(now) {
   const real = Math.min((now - lastTime) / 1000, 0.1);
   lastTime = now;
   if (dirty) { dirty = false; rebuildBag(); }
-  accumulator += real;
+  const stop = Math.min(hitStop, real), moving = real - stop; hitStop -= stop; // 止まっている間は、バッグの時間を進めない
+  accumulator += moving;
   if (karateka) sim.setBoxerPos(karateka.pos.x, karateka.pos.y); // 体(キネマティック)を今の位置へ
   let steps = 0;
   while (accumulator >= cfg.dt && steps < MAX_STEPS_PER_FRAME) {
@@ -449,7 +453,7 @@ function frame(now) {
   }
   applyCamera();
   updateFx(real);
-  view.update(real);
+  view.update(moving);
 
   if (karateka) {
     const ctl = boxerControl(real);
@@ -459,11 +463,11 @@ function frame(now) {
     const dodging = stickState.mode === 'dodge' && ctl.depth > 0;
     if (dodging && prevStickMode !== 'dodgeOn') { sfx.dodge(); prevStickMode = 'dodgeOn'; } else if (!dodging) prevStickMode = stickState.mode;
     karateka.aimY = aimY() / karateka.scale;
-    karateka.surface = { p: view.bag.position, q: view.bag.quaternion, R: cfg.bagRadius, H: cfg.bagHeight, sink: view.sink };
+    karateka.surface = { p: view.bag.position, q: view.bag.quaternion, R: cfg.bagRadius, H: cfg.bagHeight, sink: view.sink, peak: (...a) => view.peak(...a) };
     karateka.update(real, now / 1000, ctl.move, view.bag.position);
     // パンチの当たり判定: 拳がバッグに触れたら、接触点に拳の向きの撃力
     const hit = karateka.checkHit(real, view.bag.position, view.bag.quaternion, cfg.bagRadius, cfg.bagHeight);
-    if (hit) hitBag(hit.point, hit.dir, hit.impulse, hit.normal, hit.kind !== 'jab', hit.kind);
+    if (hit) hitBag(hit.point, hit.dir, hit.impulse, hit.normal, hit.kind !== 'jab', hit.kind, hit.slope);
   }
   renderer.render(scene, camera);
 }
