@@ -515,7 +515,41 @@
     #timelineCanvas { height: 76px; }
     #fileMenu { max-height: calc(100% - 80px); box-sizing: border-box; overflow-y: auto; touch-action: pan-y; }
     #fileMenu > * { flex: 0 0 auto; }
+    /* Safariの「ページの拡大」で文字やボタンが巨大化したときに、元の大きさへ戻す(下のscriptが--unzoomを決める) */
+    html.unzoom body, html.unzoom #appRoot { height: calc(100svh * var(--unzoom)); }
+    html.unzoom body { position: absolute; left: 0; top: 0; width: calc(100% * var(--unzoom)); transform: scale(calc(1 / var(--unzoom))); transform-origin: 0 0; }
   </style>
+  <script>
+    // スマホのブラウザがページ全体を拡大表示していると、レイアウト幅が画面の実幅より狭くなり、操作画面が重なって使えない。
+    // 画面の実幅との比(r)を求め、その分だけ縮めて100%表示と同じ見た目にする。拡大していなければ何もしない。
+    (() => {
+      const root = document.documentElement;
+      let r = 1;
+      const update = () => {
+        const small = Math.min(screen.width, screen.height), large = Math.max(screen.width, screen.height);
+        const type = screen.orientation && screen.orientation.type;
+        const landscape = type ? type.startsWith("landscape") : Math.abs(window.orientation || 0) === 90;
+        const width = root.clientWidth;
+        const next = small <= 500 && matchMedia("(pointer: coarse)").matches && width > 0 ? (landscape ? large : small) / width : 1;
+        r = next > 1.08 ? next : 1;
+        root.classList.toggle("unzoom", r !== 1);
+        root.style.setProperty("--unzoom", r);
+      };
+      // 指の位置と要素の位置を、縮める前の座標にそろえる(main.jsとOrbitControlsは同じ座標系の前提で計算している)
+      for (const key of ["clientX", "clientY", "pageX", "pageY"]) {
+        const d = Object.getOwnPropertyDescriptor(MouseEvent.prototype, key);
+        Object.defineProperty(MouseEvent.prototype, key, { ...d, get() { return d.get.call(this) * r; } });
+      }
+      const rectOf = Element.prototype.getBoundingClientRect;
+      Element.prototype.getBoundingClientRect = function () {
+        const b = rectOf.call(this);
+        return r === 1 ? b : new DOMRect(b.x * r, b.y * r, b.width * r, b.height * r);
+      };
+      update();
+      addEventListener("resize", update);
+      addEventListener("orientationchange", update);
+    })();
+  </script>
 </head>
 <body>
   <!-- アイコン(同じ線幅のSVGで統一。絵文字は使わない) -->
