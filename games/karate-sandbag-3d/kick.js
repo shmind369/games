@@ -1,176 +1,247 @@
-// 回し蹴り(左右のハイ・ミドル・ロー)。空手家のモデルの骨へ直接重ねる。
-//  軸足で立って腰を返し、膝をたたんで上げ、外から内へ振り抜いて、すね〜足の甲をバッグの横へ当てる → 膝をたたんで戻す。
-//  向きは「蹴る側の座標」で書く: +X = 蹴る足の側(外)、+Y = 上、+Z = 正面(バッグ)。左右は X の符号だけで入れ替わる
+// 回し蹴り(左右のハイ・ミドル・ロー)。元の動きは assets/spinRoundhouseRight.json(右の回し蹴り → 振り抜いて1回転)。
+//  - 左は左右反転、ミドルとローは、同じ動きの蹴り足の高さと上体の倒しを変えて作る
+//  - 空振り: 元の動きのとおり振り抜いて1回転し、構えに戻る
+//  - ヒット: すねがバッグに触れた所で蹴りを止め、少し押し込んでから、足を引いて構えに戻る
+// 座標はモデル全体の座標系(+Z = 正面、+X = 本人の左、+Y = 上)
 import * as THREE from 'three';
 import { rotateBoneWorld, solveLegIK } from './boxer.js';
 
-const D = Math.PI / 180;
-/**
- * h: 当てる高さ [m]、imp: 当たる時刻 [s]、dur: 全体の長さ [s]、reach: 股関節から当てる所までの長さ [m]
- * hip / torso: 腰・胸を返す角度(正面から)、lean: 上体を後ろへ倒す角度、rise: かかとを上げて伸び上がる量 [m]、impulse: 撃力 [N·s]
- */
+/** h: 当てる高さ [m]、tilt: 上体の倒し(元の動き = 1)、impulse: 撃力 [N·s] */
 const HEIGHTS = {
-  high: { label: 'ハイキック', h: 1.6, imp: 0.31, dur: 0.76, reach: 0.86, hip: 84 * D, torso: 52 * D, lean: 34 * D, rise: 0.05, impulse: 38 },
-  mid: { label: 'ミドルキック', h: 1.18, imp: 0.27, dur: 0.68, reach: 0.74, hip: 76 * D, torso: 44 * D, lean: 20 * D, rise: 0.035, impulse: 44 },
-  low: { label: 'ローキック', h: 0.62, imp: 0.23, dur: 0.6, reach: 0.72, hip: 64 * D, torso: 36 * D, lean: 5 * D, rise: 0.0, impulse: 34 },
+  high: { label: 'ハイキック', h: 1.48, tilt: 1, impulse: 38 },
+  mid: { label: 'ミドルキック', h: 1.12, tilt: 0.7, impulse: 44 },
+  low: { label: 'ローキック', h: 0.62, tilt: 0.35, impulse: 34 },
 };
 export const KICKS = {};
 for (const k in HEIGHTS) for (const side of ['L', 'R']) {
-  // 左(前足)は奥足より少し軽い
-  KICKS[k + side] = { ...HEIGHTS[k], side, label: (side === 'L' ? '左' : '右') + HEIGHTS[k].label, impulse: HEIGHTS[k].impulse * (side === 'L' ? 0.88 : 1) };
+  KICKS[k + side] = { ...HEIGHTS[k], height: k, side, label: (side === 'L' ? '左' : '右') + HEIGHTS[k].label, impulse: HEIGHTS[k].impulse * (side === 'L' ? 0.88 : 1) };
 }
-const LEG_R = 0.058;                 // すねの太さ [m](バッグの表面で止める)
-const STEP_MAX = 0.5, STEP_BACK = 0.2; // 間合いを合わせる軸足の踏み込み・引き足の最大 [m]
+const FPS = 30, STRIKE = 7;                  // 元の動きで、脚が伸びきって当たるコマ
+const WINDOW = [6.1, 8.2];                   // 当たりを調べるコマの範囲
+const BLEND_IN = 3, SWITCH_RATE = 0.7;       // 構えから入るコマ数、左の蹴り(足の入れ替え)の入りの速さ
+const MISS_OUT = [19.5, 26];                 // 空振り: 1回転したあと、構えへ戻すコマ
+const HOLD = 0.1, PUSH = 0.6;                // ヒット: 止めている時間 [s]、押し込みで進めてよいコマ数
+const BACK_RATE = 24, BACK_TO = 3.6;         // ヒット: 足を引く速さ [コマ/s]、そこまで巻き戻すコマ
+const HIT_OUT = [0.2, 0.48];                 // ヒット: 構えへ戻す時間 [s]
+const LEG_R = 0.058, LEG_ANGLE = 0.3;        // すねの太さ [m]、当たる瞬間の脚の、正面からの角度 [rad]
+const REAIM = 0.18;                          // 蹴りの途中で、狙いを直してよい距離 [m]
+const SWING_W2 = 7.2;                        // バッグの振り子の速さの2乗(位置の先読み用)
 const UP = new THREE.Vector3(0, 1, 0);
 const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), quat = () => new THREE.Quaternion();
-const smooth = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
-const mix = (a, b, k) => a + (b - a) * k;
-
-/** 2本の軸(向き a、直交する向き b)の組を、別の組へ回す回転 */
-function frameTurn(a0, b0, a1, b1) {
-  const basis = (a, b) => { const x = a.clone().normalize(), z = b.clone().projectOnPlane(x).normalize(); return new THREE.Matrix4().makeBasis(x, z.clone().cross(x), z); };
-  return quat().setFromRotationMatrix(basis(a1, b1).multiply(basis(a0, b0).transpose()));
-}
+const clamp = THREE.MathUtils.clamp, smooth = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+const heading = (v) => Math.atan2(v.x, v.z);
+const other = (n) => (n.startsWith('Left') ? 'Right' + n.slice(4) : n.startsWith('Right') ? 'Left' + n.slice(5) : /^Belt[LR]/.test(n) ? 'Belt' + (n[4] === 'L' ? 'R' : 'L') + n.slice(5) : n);
 
 export class KickMotion {
-  /** body: Karateka */
-  constructor(body) {
-    this.b = body; this.now = null; this.next = null; this.hit = null;
-    // 基準の姿勢(モデル全体の座標系)での脚の向き。基準ではひざの皿は正面(+Z)を向く
-    const K = body.kb, at = (n) => K[n].getWorldPosition(v3());
-    this.rest = {};
-    for (const s of ['Left', 'Right']) {
-      const q = (n) => K[s + n].getWorldQuaternion(quat());
-      this.rest[s] = {
-        thigh: at(s + 'LowerLeg').sub(at(s + 'UpperLeg')).normalize(), shin: at(s + 'Foot').sub(at(s + 'LowerLeg')).normalize(),
-        q: [q('UpperLeg'), q('LowerLeg'), q('Foot')],
-      };
-    }
+  /** body: Karateka、clip: 回し蹴りの動き */
+  constructor(body, clip) {
+    this.b = body; this.now = null; this.next = null; this.hit = null; this.prevBag = null;
+    this.names = clip.boneNames.filter((n) => body.kb[n]);
+    const R = clip.keyframes.map((k) => ({ f: k.frame, pos: v3(...k.modelPosition), q: Object.fromEntries(this.names.map((n) => [n, quat().set(...k.pose[n]).normalize()])) }));
+    const L = R.map((k) => ({ f: k.f, pos: v3(-k.pos.x, k.pos.y, k.pos.z), q: Object.fromEntries(this.names.map((n) => { const q = k.q[other(n)]; return [n, quat().set(q.x, -q.y, -q.z, q.w)]; })) }));
+    this.src = { L, R };
+    // 構えでは動かさない骨(帯・つま先)の、もとの向き
+    const driven = new Set(body.map.map((m) => m.name));
+    this.loose = this.names.filter((n) => !driven.has(n)).map((n) => [body.kb[n], body.kb[n].quaternion.clone()]);
   }
+
+  // ---- 骨の読み書き(モデル全体の座標系) ----
+  _pos(bone) { return this.b.group.worldToLocal(bone.getWorldPosition(v3())); }
+  _rot(bone) { return bone.getWorldQuaternion(quat()).premultiply(this.b.group.getWorldQuaternion(quat()).invert()); }
+  _setHips(p, q) {
+    const H = this.b.kb.Hips, g = this.b.group;
+    H.position.copy(H.parent.worldToLocal(g.localToWorld(p.clone())));
+    H.quaternion.copy(this._rot(H.parent).invert().multiply(q));
+    H.updateMatrixWorld(true);
+  }
+  _setAnkle(side, p, q) {
+    const K = this.b.kb, foot = K[side + 'Foot'];
+    solveLegIK(K[side + 'UpperLeg'], K[side + 'LowerLeg'], foot, this.b.group.localToWorld(p.clone()));
+    foot.quaternion.copy(this._rot(foot.parent).invert().multiply(q)); foot.updateMatrixWorld(true);
+  }
+  /** すねの、当てる所(ひざから7割) */
+  _shin(side) { const K = this.b.kb; return this._pos(K[side + 'LowerLeg']).lerp(this._pos(K[side + 'Foot']), 0.7); }
 
   /** 蹴りの入力。蹴っている途中なら、次の1本だけ予約する */
-  start(kind) {
-    if (this.now) { this.next = kind; return; }
-    const spec = KICKS[kind];
-    this.now = { kind, spec, t: 0, landed: false, prev: null };
-    this.b.onEvent?.('swing', 'hookKick');
-  }
-  advance(dt) {
-    if (!this.now) return;
-    this.now.t += dt;
-    if (this.now.t >= this.now.spec.dur) { const n = this.next; this.now = this.next = null; if (n) this.start(n); }
-  }
+  start(kind) { if (this.now) this.next = kind; else this.now = { kind, spec: KICKS[kind], u: 0, tau: 0, hitU: 0, landed: false, track: null, shift: v3(), swung: false }; }
 
-  /** 今の蹴りの、体(腰・胸・頭)の回転と軸足の動き。karateka.js が骨へ写す前に呼ぶ。蹴っていなければ null */
-  frame(gq, dist, R, bottomY, topY) {
-    const N = this.now; if (!N) return null;
-    const S = N.spec, t = N.t, sx = S.side === 'L' ? 1 : -1, d = this.b.bones;
-    // 体の返し: 当たる少し前に返しきり、当てたあと構えへ戻す
-    const w = t < S.imp ? smooth(t / (S.imp * 0.92)) : 1 - smooth((t - S.imp - 0.1) / (S.dur - S.imp - 0.12));
-    const facing = (bone) => { const f = v3(0, 0, 1).applyQuaternion(bone.getWorldQuaternion(quat()).premultiply(gq)); return Math.atan2(f.x, f.z); };
-    const turn = (bone, yaw) => quat().setFromAxisAngle(UP, (-sx * yaw - facing(bone)) * w);
-    const lean = (k) => quat().setFromUnitVectors(UP, v3(-sx * 0.12 * Math.sin(S.lean * k), Math.cos(S.lean * k), -Math.sin(S.lean * k)).normalize()).slerp(quat(), 1 - w);
-    // 当てる高さ: 短いバッグでは、バッグに当たる所まで上げ下げする
-    const h = THREE.MathUtils.clamp(S.h, bottomY + 0.1, topY - 0.1);
-    return {
-      S, t, sx, w, h, dist, R,
-      hips: lean(0.55).multiply(turn(d.Hips, S.hip)), torso: lean(1).multiply(turn(d.Chest, S.torso)),
-      neck: lean(0.7).multiply(turn(d.Chest, S.torso * 0.4 + facing(d.Neck) * -sx * 0.6)), head: lean(0.35),
+  /** 元の動きから、高さ h に当てる蹴りの全コマを作る */
+  _bake(spec, h) {
+    const { b } = this, K = b.kb, side = spec.side === 'L' ? 'Left' : 'Right', sup = other(side), hipBone = K[side + 'UpperLeg'];
+    const amount = (f) => smooth((f - 2) / 3) * (1 - smooth((f - 9) / 4));
+    const lay = (k) => { // 1コマの姿勢を作る(上体の倒しを弱めても、軸足は元の位置に残す)
+      for (const n of this.names) K[n].quaternion.copy(k.q[n]);
+      K.Hips.updateMatrixWorld(true);
+      const q = this._rot(K.Hips), p = b.hipK.clone().add(k.pos);
+      this._setHips(p, q);
+      const foot = this._pos(K[sup + 'Foot']), footQ = this._rot(K[sup + 'Foot']), e = amount(k.f);
+      const twist = quat().set(0, q.y, 0, q.w).normalize(), swing = q.clone().multiply(twist.clone().invert());
+      this._setHips(p, quat().slerp(swing.w < 0 ? swing.set(-swing.x, -swing.y, -swing.z, -swing.w) : swing, 1 - (1 - spec.tilt) * e).multiply(twist));
+      if (e > 0 && spec.tilt < 1) this._setAnkle(sup, foot, footQ);
+      return e;
     };
-  }
-
-  /** 腰の位置: 軸足の上へ体重を移し、バッグとの間合いを踏み込みで合わせる。hip: 今の腰、sup: 軸足の足首(どちらも空手家の座標) */
-  place(F, hip, sup) {
-    const { S, w, h, dist } = F, joint = 0.98 + S.rise, reach = Math.sqrt(Math.max(0.2, S.reach ** 2 - (h - joint) ** 2));
-    const want = dist - reach - 0.06;                                   // 腰を置きたい前後の位置(返した腰の分だけ蹴る足の付け根が前へ出る)
-    F.supZ = mix(sup.z, THREE.MathUtils.clamp(want, sup.z - STEP_BACK, sup.z + STEP_MAX), w);
-    F.supMove = Math.abs(F.supZ - sup.z);
-    hip.x = mix(hip.x, sup.x * 0.8, w); hip.z = mix(hip.z, F.supZ, w); hip.y = mix(hip.y, joint - 0.02, w);
-  }
-
-  /** 軸足: つま先の付け根を中心に、かかとをバッグの方へ返す。ankle / footQ を書き換える */
-  support(F, ankle, footQ, toeLocal) {
-    const { S, w, sx } = F, toe = toeLocal.clone().applyQuaternion(footQ).setY(0), yaw = Math.atan2(toe.x, toe.z);
-    const r = quat().setFromAxisAngle(UP, (-sx * (S.hip + 12 * D) - yaw) * w);
-    ankle.add(toe).sub(toe.clone().applyQuaternion(r));
-    ankle.z += F.supZ - F.sup0; ankle.y += S.rise * w + 0.05 * Math.sin(Math.PI * w) * Math.min(1, F.supMove / 0.15); // 踏み込むときは足を浮かせて運ぶ
-    footQ.premultiply(r);
-  }
-
-  /** 蹴る腕の側を下へ振って釣り合いを取る(q: 上腕・前腕の向き、dir: 今の向き) */
-  arm(F, part, q, dir) {
-    const k = smooth(F.t / F.S.imp) * F.w * (F.S === KICKS.lowL || F.S === KICKS.lowR ? 0.75 : 1);
-    const to = (part === 'UpperArm' ? v3(0.62 * F.sx, -0.74, -0.25) : v3(0.4 * F.sx, -0.72, 0.5)).normalize();
-    return q.premultiply(quat().setFromUnitVectors(dir, to).slerp(quat(), 1 - k * 0.9));
-  }
-
-  /** 蹴り足。group: 空手家のグループ、surf: バッグの今の形 */
-  leg(F, group, gq, surf, dt) {
-    const { S, t, sx, h, dist, R } = F, N = this.now, side = S.side === 'L' ? 'Left' : 'Right', K = this.b.kb, rest = this.rest[side];
-    const bones = [K[side + 'UpperLeg'], K[side + 'LowerLeg'], K[side + 'Foot']];
-    // 当てる向き: 股関節 → バッグの横(蹴る足の側)
-    const hip = group.worldToLocal(bones[0].getWorldPosition(v3()));
-    const aim = v3(sx * (R + LEG_R) * 0.9, h, dist).sub(hip).normalize();
-    const out = (a, y = 0) => { const p = aim.clone().applyAxisAngle(UP, sx * a); p.y += y; return p.normalize(); }; // 外へ a だけ開いた向き
-    const low = S.h < 0.8, high = S.h > 1.4;
-    // [時刻, 太ももの向き, ひざの皿の向き, ひざの曲げ, 足首の伸ばし]
-    const keys = [
-      [S.imp * 0.42, v3(0.62 * sx, low ? -0.45 : high ? 0.02 : -0.12, 0.66), v3(-0.35 * sx, 0.6, 0.62), low ? 1.55 : 1.95, 0.5],
-      [S.imp * 0.74, out(44 * D, low ? 0.28 : high ? -0.06 : 0.02), v3(-0.72 * sx, 0.6, 0.35), low ? 1.35 : 1.75, 0.9],
-      [S.imp, out(0), v3(-0.92 * sx, 0.38, 0.05), 0.1, 1.05],
-      [S.imp + 0.06, out(-14 * D), v3(-0.94 * sx, 0.34, 0), 0.06, 1.05],
-      [S.imp + 0.21, out(30 * D, low ? 0.15 : -0.08), v3(-0.6 * sx, 0.68, 0.4), 1.5, 0.8],
-      [S.dur - 0.05, v3(0.3 * sx, -0.75, 0.5), v3(-0.1 * sx, 0.4, 0.9), 0.9, 0.2],
-    ];
-    let i = 0; while (i < keys.length - 2 && t > keys[i + 1][0]) i++;
-    const A = keys[i], B = keys[i + 1], u = Math.max(0, Math.min(1, (t - A[0]) / (B[0] - A[0])));
-    const k = i === 1 ? u * u * (1.6 - 0.6 * u) : i === 2 ? 1 - (1 - u) ** 2 : smooth(u);   // 当たる直前がいちばん速い
-    const T = A[1].clone().normalize().applyQuaternion(quat().setFromUnitVectors(A[1].clone().normalize(), B[1].clone().normalize()).slerp(quat(), 1 - k));
-    const f = A[2].clone().normalize().lerp(B[2].clone().normalize(), k).projectOnPlane(T).normalize(), bend = mix(A[3], B[3], k), point = mix(A[4], B[4], k);
-    const shin = T.clone().multiplyScalar(Math.cos(bend)).addScaledVector(f, -Math.sin(bend));
-    const fs = f.clone().multiplyScalar(Math.cos(bend)).addScaledVector(T, Math.sin(bend));
-    const toe = fs.clone().multiplyScalar(Math.cos(point)).addScaledVector(shin, Math.sin(point)), sole = shin.clone().multiplyScalar(Math.cos(point)).addScaledVector(fs, -Math.sin(point));
-    const Z = v3(0, 0, 1), want = [
-      frameTurn(rest.thigh, Z, T, f).multiply(rest.q[0]), frameTurn(rest.shin, Z, shin, fs).multiply(rest.q[1]), frameTurn(v3(0, -1, 0), Z, sole, toe).multiply(rest.q[2]),
-    ];
-    // 構えの足から蹴り足へ、蹴り足から構えへ
-    const w = Math.min(smooth(t / (S.imp * 0.4)), smooth((S.dur - t) / (S.dur - S.imp - 0.21)));
-    const base = bones.map((b) => b.getWorldQuaternion(quat()).premultiply(gq));
-    bones.forEach((b, n) => {
-      const q = base[n].slerp(want[n], w);
-      b.quaternion.copy(b.parent.getWorldQuaternion(quat()).premultiply(gq).invert().multiply(q));
-      b.updateMatrixWorld(true);
-    });
-    // 床にもぐらせない
-    const ankle = group.worldToLocal(bones[2].getWorldPosition(v3())), floor = this.b.ankK + 0.02 * w;
-    if (ankle.y < floor) { const q = bones[2].getWorldQuaternion(quat()); ankle.y = floor; solveLegIK(...bones, group.localToWorld(ankle)); bones[2].quaternion.copy(bones[1].getWorldQuaternion(quat()).invert().multiply(q)); bones[2].updateMatrixWorld(true); }
-    if (surf) this._contact(N, side, bones, surf, dt);
-  }
-
-  /** すね〜足の甲とバッグの当たり。初めて触れたら撃力を記録し、めり込む分は脚を外へ戻して表面で止める */
-  _contact(N, side, bones, surf, dt) {
-    const S = N.spec, sx = S.side === 'L' ? 1 : -1, qi = surf.q.clone().invert(), toe = this.b.kb[side + 'Toe'];
-    const points = () => {
-      const a = bones[1].getWorldPosition(v3()), b = bones[2].getWorldPosition(v3()), c = toe.getWorldPosition(v3()), out = [];
-      for (let i = 0; i <= 8; i++) out.push(a.clone().lerp(b, i / 8));
-      for (let i = 1; i <= 4; i++) out.push(b.clone().lerp(c, i / 4));
+    const keys = this.src[spec.side];
+    lay(keys.find((k) => k.f === STRIKE));
+    const o = this._pos(hipBone), s = this._shin(side).sub(o), len = s.length();
+    const pitch = Math.asin(clamp((h - o.y) / len, -0.95, 0.95)) - Math.asin(s.y / len);
+    const track = keys.map((k) => {
+      const e = lay(k);
+      if (e > 0) { // 蹴り足の高さを変える
+        const d = this._pos(K[side + 'LowerLeg']).add(this._pos(K[side + 'Foot'])).multiplyScalar(0.5).sub(this._pos(hipBone)).setY(0).normalize();
+        const axis = v3().crossVectors(d, UP).transformDirection(b.group.matrixWorld);
+        rotateBoneWorld(hipBone, quat().setFromAxisAngle(axis, pitch * e)); hipBone.updateMatrixWorld(true);
+      }
+      const out = { f: k.f, q: {}, hip: this._pos(K.Hips), hipQ: this._rot(K.Hips), foot: {} };
+      for (const n of this.names) out.q[n] = K[n].quaternion.clone();
+      for (const x of ['Left', 'Right']) out.foot[x] = { p: this._pos(K[x + 'Foot']), q: this._rot(K[x + 'Foot']) };
+      if (k.f === STRIKE) { out.o = this._pos(hipBone); out.s = this._shin(side); }
       return out;
-    };
-    const depth = (p) => { const l = p.clone().sub(surf.p).applyQuaternion(qi); return Math.abs(l.y) > surf.H / 2 + 0.03 ? -1 : surf.R + LEG_R - Math.hypot(l.x, l.z); };
-    let pts = points(), deep = pts.map(depth), max = Math.max(...deep);
-    if (max > 0 && !N.landed && N.prev && N.t > S.imp * 0.55 && N.t < S.imp + 0.12) {
-      const i = deep.indexOf(max), v = pts[i].clone().sub(N.prev[i]).divideScalar(Math.max(dt, 1e-3));
-      const l = pts[i].clone().sub(surf.p).applyQuaternion(qi), n = v3(l.x, 0, l.z).normalize();
-      if (v.length() > 1.5 && v.clone().applyQuaternion(qi).dot(n) < 0) {
-        N.landed = true;
-        const point = v3(n.x * surf.R, THREE.MathUtils.clamp(l.y, -surf.H / 2, surf.H / 2), n.z * surf.R).applyQuaternion(surf.q).add(surf.p);
-        v.y *= 0.4;
-        this.hit = { point, dir: v.normalize(), normal: n.applyQuaternion(surf.q), impulse: S.impulse, kind: N.kind };
+    });
+    return track;
+  }
+
+  /** 蹴り始め: バッグの位置を先読みして、当たる瞬間のすねがバッグの横に来るように、動き全体の向きと位置を決める */
+  _begin(N, surf) {
+    const S = N.spec, sx = S.side === 'L' ? 1 : -1, g = this.b.group;
+    const h = clamp(S.h, surf.p.y - surf.H / 2 + 0.1, surf.p.y + surf.H / 2 - 0.1);
+    N.track = this._bake(S, h);
+    N.h = h;
+    const bag = this._predict(N, surf), K = N.key = N.track.find((k) => k.f === STRIKE);
+    N.dir = clamp(heading(bag), -0.7, 0.7);
+    N.yaw = quat().setFromAxisAngle(UP, N.dir + sx * LEG_ANGLE - heading(K.s.clone().sub(K.o)));
+    N.move = this._moveTo(N, surf, bag); N.first = N.move.clone();
+    const end = N.track[N.track.length - 1].hip.clone().applyQuaternion(N.yaw).add(N.move).setY(0);
+    N.end = end;                                                                        // 空振りで1回転し終えたときの位置
+  }
+
+  /** 当たる瞬間のバッグの位置(蹴る高さでの中心)の先読み */
+  _predict(N, surf) {
+    const at = (s) => v3(0, N.h - s.p.y, 0).applyQuaternion(s.q).add(s.p), c = at(surf), w = Math.sqrt(SWING_W2);
+    const T = Math.max(0, STRIKE - 0.4 - N.u + (N.spec.side === 'L' ? Math.max(0, BLEND_IN - N.u) * (1 / SWITCH_RATE - 1) : 0)) / FPS;
+    if (this.prevBag) { const v = c.clone().sub(at(this.prevBag)).divideScalar(this.prevBag.dt); c.multiplyScalar(Math.cos(w * T)).addScaledVector(v, Math.sin(w * T) / w); }
+    return this.b.group.worldToLocal(c.setY(0)).setY(0);
+  }
+  /** すねがバッグの横に当たる、動き全体の位置 */
+  _moveTo(N, surf, bag) {
+    const sx = N.spec.side === 'L' ? 1 : -1;
+    const m = v3(sx * Math.cos(LEG_ANGLE), 0, -Math.sin(LEG_ANGLE)).multiplyScalar(surf.R + LEG_R - 0.03).applyAxisAngle(UP, N.dir).add(bag).sub(N.key.s.clone().applyQuaternion(N.yaw)).setY(0);
+    m.x = clamp(m.x, -0.45, 0.45); m.z = clamp(m.z, -1.15, -0.1);   // 踏み込める範囲。これより遠いバッグには届かない
+    return m;
+  }
+
+  /** 時間を進める(体の位置を動かす前に呼ぶ) */
+  advance(dt) {
+    const N = this.now; if (!N) return;
+    N.dt = dt;
+    if (!N.track) return;
+    if (N.landed) N.tau += dt;
+    else {
+      N.from = N.u; N.u += dt * FPS * (N.spec.side === 'L' && N.u < BLEND_IN ? SWITCH_RATE : 1);
+      if (!N.swung && N.u > STRIKE - 2.5) { N.swung = true; this.b.onEvent?.('swing', 'hookKick'); }
+      // 空振り: 動いた分を、立ち位置へ移していく
+      const k = smooth((N.u - MISS_OUT[0]) / (MISS_OUT[1] - MISS_OUT[0]));
+      if (k > 0) {
+        const { pos, group } = this.b, to = group.localToWorld(N.end.clone().sub(N.shift)), bag = this.aim;
+        if (!N.goal) { // 終わりの位置がバッグに近すぎるときは、手前で止める
+          N.goal = N.end.clone(); const d = Math.hypot(to.x - bag.x, to.z - bag.z), min = this.b.keepDist || 0.6;
+          if (d < min) { const f = v3(to.x - bag.x, 0, to.z - bag.z).normalize().multiplyScalar(min).add(bag); N.goal = group.worldToLocal(f.setY(group.position.y)).setY(0); }
+        }
+        const s = N.goal.clone().multiplyScalar(k), d = s.clone().sub(N.shift).applyQuaternion(group.quaternion);
+        pos.x += d.x; pos.y += d.z; N.shift.copy(s);
       }
     }
-    const step = quat().setFromAxisAngle(UP, sx * 0.03);
-    for (let i = 0; i < 40 && max > 0.004; i++) { rotateBoneWorld(bones[0], step); max = Math.max(...points().map(depth)); }
-    N.prev = pts;
+    if (N.landed ? N.tau >= HIT_OUT[1] : N.u >= MISS_OUT[1]) { const n = this.next; this.now = this.next = this.aim = null; if (n) this.start(n); }
+  }
+
+  /** コマ u の姿勢を、構え(base)と混ぜて骨へ書く。w: 蹴りの割合 */
+  _write(N, u, w, base) {
+    const K = this.b.kb, T = N.track; let i = 0; while (i < T.length - 2 && u >= T[i + 1].f) i++;
+    const A = T[i], B = T[i + 1], k = clamp((u - A.f) / (B.f - A.f), 0, 1);
+    const place = (p) => p.applyQuaternion(N.yaw).add(N.move).sub(N.shift);
+    for (const n of this.names) if (n !== 'Hips') K[n].quaternion.copy(base.q[n]).slerp(A.q[n].clone().slerp(B.q[n], k), w);
+    const hip = place(A.hip.clone().lerp(B.hip, k)), hipQ = A.hipQ.clone().slerp(B.hipQ, k).premultiply(N.yaw);
+    this._setHips(base.hip.clone().lerp(hip, w), base.hipQ.clone().slerp(hipQ, w));
+    for (const side of ['Left', 'Right']) {
+      const a = A.foot[side], b = B.foot[side], p = place(a.p.clone().lerp(b.p, k)), q = a.q.clone().slerp(b.q, k).premultiply(N.yaw), o = base.foot[side];
+      if (w >= 1 && p.y >= this.b.ankK - 0.02) continue;
+      // 足を置き直すときは、床をすべらせずに持ち上げて運ぶ
+      const far = Math.hypot(p.x - o.p.x, p.z - o.p.z), at = o.p.clone().lerp(p, w);
+      at.y = Math.max(this.b.ankK - 0.012, at.y + 0.07 * Math.sin(Math.PI * w) * Math.min(1, far / 0.25));
+      this._setAnkle(side, at, o.q.clone().slerp(q, w));
+    }
+  }
+
+  /** すね〜つま先の点(世界座標) */
+  _points(side) {
+    const K = this.b.kb, at = (n) => K[side + n].getWorldPosition(v3()), a = at('LowerLeg'), b = at('Foot'), c = at('Toe'), out = [];
+    for (let i = 2; i <= 8; i++) out.push(a.clone().lerp(b, i / 8));
+    for (let i = 1; i <= 3; i++) out.push(b.clone().lerp(c, i / 3));
+    return out;
+  }
+  /** いちばん深くめり込んだ点: { d: 深さ [m], i, p: 点, l: バッグの座標での点 } */
+  _deepest(side, surf) {
+    const qi = surf.q.clone().invert(); let best = { d: -1 };
+    this._points(side).forEach((p, i) => {
+      const l = p.clone().sub(surf.p).applyQuaternion(qi), d = Math.abs(l.y) > surf.H / 2 + 0.03 ? -1 : surf.R + LEG_R - Math.hypot(l.x, l.z);
+      if (d > best.d) best = { d, i, p, l };
+    });
+    return best;
+  }
+
+  /** 構えの姿勢ができたあとに呼ぶ。蹴りの姿勢を重ね、当たりを調べる */
+  apply(surf, dt) {
+    const N = this.now, K = this.b.kb;
+    for (const [bone, q] of this.loose) bone.quaternion.copy(q);
+    if (N && surf) {
+      const base = { q: {}, hip: this._pos(K.Hips), hipQ: this._rot(K.Hips), foot: {} };
+      for (const n of this.names) base.q[n] = K[n].quaternion.clone();
+      for (const x of ['Left', 'Right']) base.foot[x] = { p: this._pos(K[x + 'Foot']), q: this._rot(K[x + 'Foot']) };
+      if (!N.track) this._begin(N, surf);
+      else if (!N.landed && N.u < STRIKE - 1) { // 揺れているバッグに合わせて、当たる直前まで少しだけ狙いを直す
+        const to = this._moveTo(N, surf, this._predict(N, surf)).sub(N.first).clampLength(0, REAIM).add(N.first);
+        N.move.lerp(to, 0.3);
+      }
+      const side = N.spec.side === 'L' ? 'Left' : 'Right';
+      if (!N.landed) {
+        const wAt = (u) => smooth(u / BLEND_IN) * (1 - smooth((u - MISS_OUT[0]) / (MISS_OUT[1] - MISS_OUT[0])));
+        // 振っている間は、1フレームの動きを細かく刻んで、触れた瞬間を見つける
+        if (N.u > WINDOW[0] && N.from < WINDOW[1]) {
+          let u = Math.max(N.from, WINDOW[0]), prev = null; const end = Math.min(N.u, WINDOW[1]);
+          for (; !N.landed; u = Math.min(end, u + 0.1)) {
+            this._write(N, u, 1, base);
+            const c = this._deepest(side, surf), pts = this._points(side);
+            if (c.d > 0) {
+              if (!prev) { this._write(N, u - 0.1, 1, base); prev = this._points(side); this._write(N, u, 1, base); }
+              const v = c.p.clone().sub(prev[c.i]), qi = surf.q.clone().invert(), n = v3(c.l.x, 0, c.l.z).normalize();
+              if (v.clone().applyQuaternion(qi).dot(n) < 0) this._land(N, u, c, v, n, surf);
+            }
+            prev = pts;
+            if (u >= end) break;
+          }
+        }
+        if (!N.landed) this._write(N, N.u, wAt(N.u), base);
+      } else {
+        // 止める → 押し込む(バッグがへこみ、曲がった分だけ) → 足を引く
+        if (N.tau < HOLD) {
+          this._write(N, N.u, 1, base);
+          for (let i = 0; i < 12 && N.u < N.hitU + PUSH && this._deepest(side, surf).d < (surf.sink || 0); i++) { N.u += 0.05; this._write(N, N.u, 1, base); }
+        } else {
+          const u = Math.max(BACK_TO, N.u - (N.tau - HOLD) * BACK_RATE * smooth((N.tau - HOLD) / 0.08 + 0.3));
+          this._write(N, u, 1 - smooth((N.tau - HIT_OUT[0]) / (HIT_OUT[1] - HIT_OUT[0])), base);
+        }
+        // 戻ってきたバッグに脚がめり込むなら、外へよける
+        const step = quat().setFromAxisAngle(UP, (side === 'Left' ? 1 : -1) * 0.03);
+        for (let i = 0; i < 30 && this._deepest(side, surf).d > (surf.sink || 0) + 0.012; i++) { rotateBoneWorld(K[side + 'UpperLeg'], step); K[side + 'UpperLeg'].updateMatrixWorld(true); }
+      }
+    }
+    if (surf) this.prevBag = { p: surf.p.clone(), q: surf.q.clone(), dt: Math.max(dt, 1e-3) };
+  }
+
+  _land(N, u, c, v, n, surf) {
+    N.landed = true; N.u = N.hitU = u; N.tau = 0;
+    const point = v3(n.x * surf.R, clamp(c.l.y, -surf.H / 2, surf.H / 2), n.z * surf.R).applyQuaternion(surf.q).add(surf.p), normal = n.clone().applyQuaternion(surf.q);
+    const dir = v.normalize().addScaledVector(normal, -0.6); dir.y *= 0.3;
+    this.hit = { point, dir: dir.normalize(), normal, impulse: N.spec.impulse, kind: N.kind };
   }
   takeHit() { const h = this.hit; this.hit = null; return h; }
 }
