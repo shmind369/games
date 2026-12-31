@@ -140,7 +140,7 @@ export class KickMotion {
     if (N.landed) N.tau += dt;
     else {
       N.from = N.u; N.u += dt * FPS * (N.spec.side === 'L' && N.u < BLEND_IN ? SWITCH_RATE : 1);
-      if (!N.swung && N.u > STRIKE - 2.5) { N.swung = true; this.b.onEvent?.('swing', 'hookKick'); }
+      if (!N.swung && N.u > STRIKE - 2.5) { N.swung = true; this.b.onEvent?.('swing', 'kick'); }
       // 空振り: 動いた分を、立ち位置へ移していく
       const k = smooth((N.u - MISS_OUT[0]) / (MISS_OUT[1] - MISS_OUT[0]));
       if (k > 0) {
@@ -247,5 +247,10 @@ export class KickMotion {
     const dir = v.normalize().addScaledVector(normal, -0.6); dir.y *= 0.3;
     this.hit = { point, dir: dir.normalize(), normal, impulse: N.spec.impulse, kind: N.kind, slope };
   }
-  takeHit() { const h = this.hit; this.hit = null; return h; }
+  /** 当たりを1回だけ渡す。leg: その瞬間の [ひざ, 足首, つま先](世界座標) */
+  takeHit() {
+    const h = this.hit; this.hit = null;
+    if (h) h.leg = ['LowerLeg', 'Foot', 'Toe'].map((n) => this.b.kb[(h.kind.endsWith('L') ? 'Left' : 'Right') + n].getWorldPosition(v3()));
+    return h;
+  }
 }

@@ -1,5 +1,6 @@
 // 効果音(WebAudio で合成。音声ファイルは使わない)
 //  hit   : バッグに当たった「ドスッ」(撃力が強いほど重く大きく)+ 革の「パン」
+//  kick  : 蹴りが当たった「ズバンッ」(手前の「ズ」は、kickSwing が振り抜きに合わせて鳴らす)
 //  chain : 吊りチェーンの「チャリッ」(強く当たったとき、少し遅れて)※今は CHAIN_SOUND = false で鳴らさない
 //  swing : パンチの風切り音
 //  step  : ステップの蹴り出し / 着地のシューズの音
@@ -109,6 +110,30 @@ export class Sfx {
     // 革の「パン」: 表面を叩いた高い成分
     this._noiseSrc(t, 0.035, 'bandpass', (heavy ? 1700 : 2300) * surface.pitch, (heavy ? 1200 : 1600) * surface.pitch, 1.2, 1.6 * k * surface.crack);
     if (CHAIN_SOUND && impulse > 20) this.chain(Math.min(1, (impulse - 20) / 15), 0.07);
+  }
+
+  /** 蹴りの「ズ」: 当たる直前へ向けて、ざらついた低い風切りが急に大きくなる */
+  kickSwing() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._noiseSrc(t, 0.12, 'bandpass', 380, 1500, 1.1, 2.2, 0.085);
+    this._noiseSrc(t + 0.02, 0.1, 'bandpass', 1400, 3200, 1.6, 0.9, 0.065);
+  }
+
+  /** 蹴りが当たった「バンッ」。surface / mass は hit() と同じ */
+  kick(impulse, surface = { crack: 1, pitch: 1 }, mass = 30) {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime, k = 0.6 + impulse / 140, low = Math.pow(30 / mass, 0.18), p = surface.pitch, c = 0.55 + 0.45 * surface.crack;
+    // バ: 鋭い破裂音(高い成分は一瞬、中くらいの成分は少し長く)
+    this._noiseSrc(t, 0.022, 'highpass', 2200 * p, 1400 * p, 0.7, 2.4 * k * c, 0.0008);
+    this._noiseSrc(t, 0.075, 'bandpass', 1500 * p, 620 * p, 0.7, 4.2 * k * c, 0.001);
+    // 胴の鳴り: スマホのスピーカーでも聞こえる高さから、低いほうへ落とす
+    this._tone(t, 0.09, 'triangle', 420 * low, 130 * low, 1.5 * k, 0.001);
+    this._tone(t, 0.2 / low, 'sine', 190 * low, 52 * low, 1.9 * k, 0.0015);
+    // ンッ: 道場に短く響いて、すぐ切れる
+    this._noiseSrc(t + 0.03, 0.24, 'bandpass', 760, 260, 0.9, 3.4 * k, 0.014);
+    this._tone(t + 0.02, 0.2, 'triangle', 170 * low, 120 * low, 0.5 * k, 0.015);
+    this._noiseSrc(t + 0.062, 0.05, 'bandpass', 1300 * p, 700 * p, 0.8, 0.8 * k * c, 0.002);
   }
 
   /** 吊りチェーンの音(強さ 0..1、delay 秒後) */

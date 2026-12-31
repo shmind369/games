@@ -149,14 +149,15 @@ resize();
 const TAP_STRENGTH = 35; // [N·s]
 const _q = new THREE.Quaternion(), raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
 let hitStop = 0;
-const hitBag = (point, dir, strength, normal, heavy, kind, slope) => {
+const hitBag = (point, dir, strength, normal, heavy, kind, slope, leg) => {
   const inv = view.bag.quaternion.clone().invert();
-  view.dent(point.clone().sub(view.bag.position).applyQuaternion(inv), dir.clone().applyQuaternion(inv), strength, KICKS[kind]?.height, slope);
+  view.dent(point.clone().sub(view.bag.position).applyQuaternion(inv), dir.clone().applyQuaternion(inv), strength, KICKS[kind]?.height, slope, leg?.map((p) => p.clone().sub(view.bag.position).applyQuaternion(inv)));
   view.update(RISE);                       // 当たったその場面から、へこんだ形で見せる
   if (KICKS[kind]) hitStop = HIT_STOP;     // 蹴りが当たった瞬間は、バッグも一瞬止める
   sim.hit(point, { x: dir.x * strength, y: dir.y * strength, z: dir.z * strength });
   spawnHitFx(point, dir, strength, normal);
-  sfx.hit(strength, heavy, MATERIALS[setting.material].sound, setting.mass);
+  const surface = MATERIALS[setting.material].sound;
+  if (KICKS[kind]) sfx.kick(strength, surface, setting.mass); else sfx.hit(strength, heavy, surface, setting.mass);
   stats.hits++;
 };
 function tapAt(clientX, clientY) {
@@ -467,13 +468,13 @@ function frame(now) {
     karateka.update(real, now / 1000, ctl.move, view.bag.position);
     // パンチの当たり判定: 拳がバッグに触れたら、接触点に拳の向きの撃力
     const hit = karateka.checkHit(real, view.bag.position, view.bag.quaternion, cfg.bagRadius, cfg.bagHeight);
-    if (hit) hitBag(hit.point, hit.dir, hit.impulse, hit.normal, hit.kind !== 'jab', hit.kind, hit.slope);
+    if (hit) hitBag(hit.point, hit.dir, hit.impulse, hit.normal, hit.kind !== 'jab', hit.kind, hit.slope, hit.leg);
   }
   renderer.render(scene, camera);
 }
 
 karateka = await Karateka.load(scene);
-karateka.onEvent = (type, data) => { if (type === 'swing') sfx.swing(data); else if (type === 'push' || type === 'land') sfx.step(type); };
+karateka.onEvent = (type, data) => { if (type === 'swing') { if (data === 'kick') sfx.kickSwing(); else sfx.swing(data); } else if (type === 'push' || type === 'land') sfx.step(type); };
 setupBody();
 $('loading').remove();
 requestAnimationFrame((t) => { lastTime = t; frame(t); });
