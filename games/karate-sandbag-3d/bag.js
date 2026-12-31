@@ -124,6 +124,14 @@ function paint(c, kind, spec) {
   if (kind === 'vintage') for (let i = 0; i < 60; i++) { g.fillStyle = `rgba(107,60,32,${0.3 + r() * 0.4})`; g.fillRect(r() * W, H / 2 + (r() - 0.5) * fs * 2.6, 2 + r() * 14, 1 + r() * 3); } // 文字のかすれ
 }
 
+// ---- 打たれたときの変形 ----
+const DENT_MAX = 0.065;                      // へこみの上限 [m]
+/** へこみの時間変化: すぐへこみ、少し遅れて戻る */
+const dentEnv = (t) => (t < 0.025 ? t / 0.025 : Math.exp(-(t - 0.025) / 0.16));
+/** 曲がりの時間変化: くの字に折れて、少し行き過ぎてから真っすぐに戻る */
+const bendEnv = (t) => (t < 0.045 ? Math.sin(t / 0.045 * Math.PI / 2) : Math.exp(-(t - 0.045) / 0.12) * Math.cos((t - 0.045) * 11));
+const HIT_LIFE = 0.8;
+
 export class BagView {
   constructor(scene, envMap) {
     this.envMap = envMap;
@@ -132,13 +140,79 @@ export class BagView {
     this.metal = new THREE.MeshStandardMaterial({ color: 0xc3c8ce, metalness: 0.95, roughness: 0.28, envMap });
     this.strapMat = new THREE.MeshStandardMaterial({ color: 0x1c1b1a, roughness: 0.85 });
     this.canvas = makeCanvas(1024, 1024);
-    this.mat = new THREE.MeshPhysicalMaterial({ envMap, clearcoatRoughness: 0.25 });
+    this.mat = new THREE.MeshPhysicalMaterial({ envMap, clearcoatRoughness: 0.25, vertexColors: true });
     this.mesh = null;
+    this.hits = [];
+  }
+
+  /**
+   * 打たれた所を変形させる。point / dir: バッグの座標での、当たった点と力の向き。impulse [N·s]
+   * kick: 'high' / 'mid' / 'low'(蹴り)。蹴りは横に長くへこみ、バッグ全体がくの字に曲がる
+   */
+  dent(point, dir, impulse, kick) {
+    const { mass, length: L } = this.spec, soft = THREE.MathUtils.clamp(Math.pow(30 / mass, 0.25), 0.72, 1.15); // 重いバッグほど曲がりにくい
+    const a = Math.atan2(point.x, point.z), n = new THREE.Vector3(Math.sin(a), 0, Math.cos(a)), d = dir.clone().setY(0).normalize();
+    this.hits.push({
+      t: 0, a, y: point.y, n, d, depth: Math.min(DENT_MAX, (0.028 + impulse * 0.0011) * Math.sqrt(soft)) * (kick ? 0.6 : 1),
+      w: kick ? 0.17 : 0.085, h: kick ? 0.075 : 0.08,          // へこみの広がり(横・縦) [m]
+      bend: kick ? { high: 0.05, mid: 0.085, low: 0.055 }[kick] * soft * Math.min(1.25, Math.max(0.6, L)) : 0,
+      y0: THREE.MathUtils.clamp(point.y, -L * 0.28, L * 0.28),  // くの字の折れ目の高さ
+    });
+    if (this.hits.length > 6) this.hits.shift();
+  }
+
+  /** 曲がり: 上端と下端を残して、折れ目の高さがいちばん押される(折れ目は少し丸い)。0〜1 */
+  _bendAt(h, y) {
+    const L = this.spec.length, x = y > h.y0 ? (y - h.y0) / (L / 2 - h.y0) : (h.y0 - y) / (h.y0 + L / 2), c = 0.16;
+    return 1 - (Math.sqrt(x * x + c * c) - c) / (Math.sqrt(1 + c * c) - c);
+  }
+
+  /** いちばん新しい打撃の所が、今どれだけ内側へ下がっているか [m] */
+  get sink() {
+    const h = this.hits[this.hits.length - 1]; if (!h) return 0;
+    return Math.max(0, h.depth * dentEnv(h.t) + h.bend * bendEnv(h.t) * this._bendAt(h, h.y) * -h.d.dot(h.n));
+  }
+
+  /** 変形を進めて、面の形に反映する */
+  update(dt) {
+    if (!this.hits.length) return;
+    for (const h of this.hits) h.t += dt;
+    this.hits = this.hits.filter((h) => h.t < HIT_LIFE);
+    const pos = this.mesh.geometry.attributes.position, P = pos.array, B = this.rest, L = this.spec.length, R = this.spec.diameter / 2;
+    const col = this.mesh.geometry.attributes.color, C = col.array;
+    P.set(B); C.fill(1);
+    for (const h of this.hits) {
+      const dent = h.depth * dentEnv(h.t), bend = h.bend * bendEnv(h.t);
+      for (let i = 0; i < P.length; i += 3) {
+        const x = B[i], y = B[i + 1], z = B[i + 2], r = Math.hypot(x, z);
+        if (bend) { const k = bend * this._bendAt(h, y); P[i] += h.d.x * k; P[i + 2] += h.d.z * k; }
+        if (r < 1e-4) continue;
+        let da = Math.atan2(x, z) - h.a; da -= Math.round(da / (Math.PI * 2)) * Math.PI * 2;
+        const u = da * R / h.w, v = (y - h.y) / h.h, q = u * u + v * v;
+        if (q > 9) continue;
+        const k = -dent * (1 - 0.3 * q) * Math.exp(-q * 0.8) * (r / R) * Math.min(1, (L / 2 - Math.abs(y)) / 0.05 + 0.2); // まわりは少しふくらむ
+        const s = 1 - 0.5 * Math.min(1, dent / 0.05) * Math.exp(-q * 1.3); C[i] *= s; C[i + 1] *= s; C[i + 2] *= s; // へこみの奥は暗い
+        P[i] += h.n.x * k; P[i + 2] += h.n.z * k;
+      }
+    }
+    pos.needsUpdate = col.needsUpdate = true;
+    this._normals();
+  }
+
+  /** 面の向きを計算し直す(1周のつなぎ目は、両端をそろえる) */
+  _normals() {
+    const g = this.mesh.geometry, m = this.rows; g.computeVertexNormals();
+    const N = g.attributes.normal, last = N.count - m;
+    for (let j = 0; j < m; j++) {
+      const x = N.getX(j) + N.getX(last + j), y = N.getY(j) + N.getY(last + j), z = N.getZ(j) + N.getZ(last + j), l = Math.hypot(x, y, z) || 1;
+      N.setXYZ(j, x / l, y / l, z / l); N.setXYZ(last + j, x / l, y / l, z / l);
+    }
   }
 
   /** spec: { material, mass [kg], length [m], diameter [m] }、cfg: 物理の設定(チェーンの長さなど) */
   build(spec, cfg) {
     for (const g of [this.bag, this.chain]) { g.traverse((o) => o.geometry?.dispose()); g.clear(); }
+    this.spec = { ...spec }; this.hits = [];
     const M = MATERIALS[spec.material], R = cfg.bagRadius, L = cfg.bagHeight, round = Math.PI * spec.diameter;
     // ---- 表面 ----
     const h = Math.min(2048, Math.round(1024 * L / round));
@@ -158,12 +232,16 @@ export class BagView {
     const add = (r, y) => pts.push(new THREE.Vector2(r, y));
     add(0, -L / 2 - 0.012); add((R - e) * 0.6, -L / 2 - 0.008);
     for (let i = 0; i <= 6; i++) { const a = i / 6 * Math.PI / 2; add(R - e + Math.sin(a) * e, -L / 2 + e - Math.cos(a) * e); }
-    for (let i = 1; i < 12; i++) { const t = i / 12; add(R + Math.sin(t * Math.PI) * 0.004 * (1.4 - t), -L / 2 + e + (L - 2 * e) * t); }
+    const rows = Math.max(16, Math.round(L / 0.03)); // へこみが滑らかに見える細かさ
+    for (let i = 1; i < rows; i++) { const t = i / rows; add(R + Math.sin(t * Math.PI) * 0.004 * (1.4 - t), -L / 2 + e + (L - 2 * e) * t); }
     for (let i = 6; i >= 0; i--) { const a = i / 6 * Math.PI / 2; add(R - e + Math.sin(a) * e, L / 2 - e + Math.cos(a) * e); }
     add((R - e) * 0.6, L / 2 - 0.004); add(0, L / 2 - 0.008);
-    const geo = new THREE.LatheGeometry(pts, 56), p = geo.attributes.position, uv = geo.attributes.uv;
+    const geo = new THREE.LatheGeometry(pts, 64), p = geo.attributes.position, uv = geo.attributes.uv;
     for (let i = 0; i < p.count; i++) uv.setY(i, THREE.MathUtils.clamp(p.getY(i) / L + 0.5, 0.001, 0.999));
     this.mesh = new THREE.Mesh(geo, this.mat);
+    this.rest = p.array.slice(); this.rows = pts.length; p.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(p.count * 3).fill(1), 3).setUsage(THREE.DynamicDrawUsage));
+    geo.computeBoundingSphere(); geo.boundingSphere.radius += 0.2;
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.bag.add(this.mesh);
     // ---- 吊りベルト4本と金具(剛体バッグの一部として動く) ----

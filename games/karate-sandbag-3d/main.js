@@ -148,7 +148,9 @@ resize();
 // ============================================================
 const TAP_STRENGTH = 35; // [N·s]
 const _q = new THREE.Quaternion(), raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
-const hitBag = (point, dir, strength, normal, heavy) => {
+const hitBag = (point, dir, strength, normal, heavy, kind) => {
+  const inv = view.bag.quaternion.clone().invert();
+  view.dent(point.clone().sub(view.bag.position).applyQuaternion(inv), dir.clone().applyQuaternion(inv), strength, KICKS[kind]?.height);
   sim.hit(point, { x: dir.x * strength, y: dir.y * strength, z: dir.z * strength });
   spawnHitFx(point, dir, strength, normal);
   sfx.hit(strength, heavy, MATERIALS[setting.material].sound, setting.mass);
@@ -447,6 +449,7 @@ function frame(now) {
   }
   applyCamera();
   updateFx(real);
+  view.update(real);
 
   if (karateka) {
     const ctl = boxerControl(real);
@@ -456,11 +459,11 @@ function frame(now) {
     const dodging = stickState.mode === 'dodge' && ctl.depth > 0;
     if (dodging && prevStickMode !== 'dodgeOn') { sfx.dodge(); prevStickMode = 'dodgeOn'; } else if (!dodging) prevStickMode = stickState.mode;
     karateka.aimY = aimY() / karateka.scale;
-    karateka.surface = { p: view.bag.position, q: view.bag.quaternion, R: cfg.bagRadius, H: cfg.bagHeight };
+    karateka.surface = { p: view.bag.position, q: view.bag.quaternion, R: cfg.bagRadius, H: cfg.bagHeight, sink: view.sink };
     karateka.update(real, now / 1000, ctl.move, view.bag.position);
     // パンチの当たり判定: 拳がバッグに触れたら、接触点に拳の向きの撃力
     const hit = karateka.checkHit(real, view.bag.position, view.bag.quaternion, cfg.bagRadius, cfg.bagHeight);
-    if (hit) hitBag(hit.point, hit.dir, hit.impulse, hit.normal, hit.kind !== 'jab');
+    if (hit) hitBag(hit.point, hit.dir, hit.impulse, hit.normal, hit.kind !== 'jab', hit.kind);
   }
   renderer.render(scene, camera);
 }
