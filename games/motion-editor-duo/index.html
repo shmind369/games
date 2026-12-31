@@ -537,8 +537,11 @@
       };
       // 指の位置と要素の位置を、縮める前の座標にそろえる(main.jsとOrbitControlsは同じ座標系の前提で計算している)
       for (const key of ["clientX", "clientY", "pageX", "pageY"]) {
-        const d = Object.getOwnPropertyDescriptor(MouseEvent.prototype, key);
-        Object.defineProperty(MouseEvent.prototype, key, { ...d, get() { return d.get.call(this) * r; } });
+        // Safariでは pageX / pageY が MouseEvent ではなく UIEvent 側にあるため、定義されている場所を探して書き換える
+        let proto = MouseEvent.prototype;
+        while (proto && !Object.hasOwn(proto, key)) proto = Object.getPrototypeOf(proto);
+        const d = proto && Object.getOwnPropertyDescriptor(proto, key);
+        if (d && d.get) Object.defineProperty(proto, key, { ...d, get() { return d.get.call(this) * r; } });
       }
       const rectOf = Element.prototype.getBoundingClientRect;
       Element.prototype.getBoundingClientRect = function () {
