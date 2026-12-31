@@ -125,12 +125,12 @@ function paint(c, kind, spec) {
 }
 
 // ---- 打たれたときの変形 ----
-const DENT_MAX = 0.065;                      // へこみの上限 [m]
+const DENT_MAX = 0.1;                        // へこみの上限 [m]
 export const RISE = 0.02;                     // いちばん深くなるまでの時間 [s]
 /** へこみの時間変化: すぐへこみ、少し遅れて戻る */
-const dentEnv = (t) => (t < RISE ? t / RISE : Math.exp(-(t - RISE) / 0.16));
+const dentEnv = (t) => (t < RISE ? t / RISE : Math.exp(-(t - RISE) / 0.18));
 /** 曲がりの時間変化: くの字に折れて、少し行き過ぎてから真っすぐに戻る */
-const bendEnv = (t) => (t < RISE ? t / RISE : Math.exp(-(t - RISE) / 0.12) * Math.cos((t - RISE) * 11));
+const bendEnv = (t) => (t < RISE ? t / RISE : Math.exp(-(t - RISE) / 0.14) * Math.cos((t - RISE) * 10));
 const HIT_LIFE = 0.8;
 
 export class BagView {
@@ -148,14 +148,14 @@ export class BagView {
 
   /**
    * 打たれた所を変形させる。point / dir: バッグの座標での、当たった点と力の向き。impulse [N·s]
-   * slope: へこみの傾き(すねの向き)。kick: 'high' / 'mid' / 'low'(蹴り)。蹴りは横に長くへこみ、バッグ全体がくの字に曲がる
+   * slope: へこみの傾き(すねの向き)。leg: 蹴り足の [ひざ, 足首, つま先]。kick: 'high' / 'mid' / 'low'(蹴り)。蹴りは横に長くへこみ、バッグ全体がくの字に曲がる
    */
-  dent(point, dir, impulse, kick, slope = 0) {
+  dent(point, dir, impulse, kick, slope = 0, leg = null) {
     const L = this.spec.length;
     const a = Math.atan2(point.x, point.z), n = new THREE.Vector3(Math.sin(a), 0, Math.cos(a)), d = dir.clone().setY(0).normalize();
     this.hits.push({
-      t: 0, a, y: point.y, n, d, c: Math.cos(slope), s: Math.sin(slope), ...this._size(impulse, kick),
-      w: kick ? 0.17 : 0.085, h: kick ? 0.075 : 0.08,          // へこみの広がり(横・縦) [m]
+      t: 0, leg, carve: null, a, y: point.y, n, d, c: Math.cos(slope), s: Math.sin(slope), ...this._size(impulse, kick),
+      w: kick ? 0.18 : 0.095, h: kick ? 0.085 : 0.09,          // へこみの広がり(横・縦) [m]
       y0: THREE.MathUtils.clamp(point.y, -L * 0.28, L * 0.28),  // くの字の折れ目の高さ
     });
     if (this.hits.length > 6) this.hits.shift();
@@ -163,10 +163,10 @@ export class BagView {
 
   /** へこみの深さと曲がりの大きさ [m]。重いバッグほど小さい */
   _size(impulse, kick) {
-    const { mass, length: L } = this.spec, soft = THREE.MathUtils.clamp(Math.pow(30 / mass, 0.25), 0.72, 1.15);
+    const { mass, length: L, diameter } = this.spec, soft = THREE.MathUtils.clamp(Math.pow(30 / mass, 0.25), 0.72, 1.15);
     return {
-      depth: Math.min(DENT_MAX, (0.028 + impulse * 0.0011) * Math.sqrt(soft)) * (kick ? 0.6 : 1),
-      bend: kick ? { high: 0.05, mid: 0.075, low: 0.055 }[kick] * soft * Math.min(1.25, Math.max(0.6, L)) : 0,
+      depth: Math.min(DENT_MAX, (0.05 + impulse * 0.0016) * Math.sqrt(soft), diameter * 0.26) * (kick ? 0.68 : 1),
+      bend: kick ? { high: 0.085, mid: 0.125, low: 0.095 }[kick] * soft * Math.min(1.25, Math.max(0.6, L)) : 0,
     };
   }
   /** 蹴りが高さ y(バッグの座標)に当たったとき、いちばん深くなった所の深さ [m] */
@@ -209,8 +209,38 @@ export class BagView {
         P[i] += h.n.x * k; P[i + 2] += h.n.z * k;
       }
     }
+    for (const h of this.hits) if (h.leg) {
+      h.carve ||= this._carve(P, h);
+      const k = dentEnv(h.t);
+      for (let i = 0; i < h.carve.length; i++) if (h.carve[i]) { P[i * 3] += h.d.x * h.carve[i] * k; P[i * 3 + 2] += h.d.z * h.carve[i] * k; }
+    }
     pos.needsUpdate = col.needsUpdate = true;
     this._normals();
+  }
+
+  /** 蹴り足の形に沿って、面を力の向きへ押しのける量 [m](当たった瞬間に1度だけ計算する)。足がバッグに埋まって見えないようにする */
+  _carve(P, h) {
+    const out = new Float32Array(P.length / 3), d = h.d, flat = (v) => v.clone().addScaledVector(d, -v.dot(d)), p = new THREE.Vector3();
+    for (const [A, B, rA, rB] of [[h.leg[0], h.leg[1], 0.075, 0.066], [h.leg[1], h.leg[2], 0.06, 0.045]]) {
+      const a = flat(A), ab = flat(B).sub(a), len2 = ab.lengthSq(), da = A.dot(d), db = B.dot(d);
+      for (let i = 0; i < out.length; i++) {
+        p.set(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]); const depth = p.dot(d); p.addScaledVector(d, -depth);
+        const s = THREE.MathUtils.clamp(p.clone().sub(a).dot(ab) / len2, 0, 1), e = p.distanceTo(ab.clone().multiplyScalar(s).add(a)), r = rA + (rB - rA) * s;
+        if (e > r * 1.15) continue;
+        out[i] = Math.max(out[i], da + (db - da) * s + r - e * e / (2 * r) - depth);
+      }
+    }
+    // まわりへなだらかに広げて、折り目やしわが出ないようにする(縦 m 点 × 1周 n 列。両端の列は同じ場所)
+    const m = this.rows, n = out.length / m - 1, base = out.slice(), next = new Float32Array(out.length);
+    for (let pass = 0; pass < 36; pass++) {
+      for (let c = 0; c < n; c++) for (let j = 0; j < m; j++) {
+        const i = c * m + j, up = c * m + Math.min(m - 1, j + 1), down = c * m + Math.max(0, j - 1), l = ((c + n - 1) % n) * m + j, q = ((c + 1) % n) * m + j;
+        next[i] = Math.max(base[i], (out[up] + out[down] + out[l] + out[q]) * 0.245);
+      }
+      for (let j = 0; j < m; j++) next[n * m + j] = next[j];
+      out.set(next);
+    }
+    return out;
   }
 
   /** 面の向きを計算し直す(1周のつなぎ目は、両端をそろえる) */
