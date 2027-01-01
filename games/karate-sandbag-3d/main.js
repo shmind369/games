@@ -216,31 +216,54 @@ let tipTimer = 0;
 const hideTip = () => { clearTimeout(tipTimer); $('tip').hidden = true; };
 function showMode() {
   document.body.classList.toggle('kick', kickMode);
-  for (const id in ATTACKS) { $(id).textContent = ATTACKS[id][kickMode ? 3 : 1]; if (kickMode) $(id).setAttribute('aria-label', KICKS[ATTACKS[id][2]].label); else $(id).removeAttribute('aria-label'); }
+  for (const id in ATTACKS) { $(id).textContent = ATTACKS[id][kickMode ? 3 : 1]; if (kickMode) $(id).setAttribute('aria-label', KICKS[ATTACKS[id][2]].label + (ATTACKS[id][2].startsWith('high') ? '(長押しで後ろ回し蹴り)' : '')); else $(id).removeAttribute('aria-label'); }
   for (const b of $('modeSwitch').children) b.setAttribute('aria-pressed', (b.dataset.mode === 'kick') === kickMode);
 }
 function setKickMode(on) {
   if (on === kickMode) return;
-  kickMode = on; showMode(); hideTip();
+  cancelHolds(); kickMode = on; showMode(); hideTip();
   if (on && setting.len < 130) { $('tip').hidden = false; tipTimer = setTimeout(hideTip, 7000); }
   try { localStorage.setItem(MODE_KEY, on ? 'kick' : 'punch'); } catch { /* 保存できない設定のブラウザ */ }
 }
 for (const b of $('modeSwitch').children) b.addEventListener('click', () => setKickMode(b.dataset.mode === 'kick'));
 $('tipBtn').addEventListener('click', () => { change({ len: 150 }); hideTip(); });
 showMode();
-for (const id in ATTACKS) $(id).addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); attack(id); });
+// ---- キックモードのハイキックは、長押しで後ろ回し蹴り。短く押したときは、指を離した瞬間にハイキックを出す ----
+const HOLD_MS = 280, SPIN = { ljabBtn: 'spinL', rjabBtn: 'spinR' };
+const holds = {}; // 押している途中のボタン: { timer }
+function press(id) {
+  if (!kickMode || !SPIN[id]) { attack(id); return; }
+  if (holds[id]) return;
+  $(id).classList.add('hold');
+  holds[id] = { timer: setTimeout(() => { endHold(id); karateka?.throwKick(SPIN[id]); }, HOLD_MS) };
+}
+function endHold(id) { const h = holds[id]; if (!h) return false; clearTimeout(h.timer); delete holds[id]; $(id).classList.remove('hold'); return true; }
+const release = (id) => { if (endHold(id)) attack(id); };
+const cancelHolds = () => { for (const id in holds) endHold(id); };
+for (const id in ATTACKS) {
+  const b = $(id);
+  b.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    try { b.setPointerCapture(e.pointerId); } catch { /* 合成イベント等 */ }
+    press(id);
+  });
+  b.addEventListener('pointerup', () => release(id));
+  b.addEventListener('pointercancel', () => endHold(id));
+  b.addEventListener('contextmenu', (e) => e.preventDefault());
+}
 const keys = new Set();
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return; // バッグ設定のつまみの操作中
   keys.add(e.code);
-  if (!e.repeat && ATTACK_KEYS[e.code]) attack(ATTACK_KEYS[e.code]);
+  if (!e.repeat && ATTACK_KEYS[e.code]) press(ATTACK_KEYS[e.code]);
   if (!e.repeat && e.code === 'KeyC') setKickMode(!kickMode);
   if (e.code.startsWith('Arrow') && e.target.tagName !== 'INPUT') e.preventDefault();
 });
 window.addEventListener('keyup', (e) => {
   keys.delete(e.code);
+  if (ATTACK_KEYS[e.code]) release(ATTACK_KEYS[e.code]);
 });
-window.addEventListener('blur', () => keys.clear());
+window.addEventListener('blur', () => { keys.clear(); cancelHolds(); });
 // ---- スティックの倒し量で 待機 / 回避 / 移動 を切り替える(stickModes.js) ----
 const stickModes = new StickModes();
 let stickState = { mode: 'neutral', depth: 0, speed: 0, big: false };
