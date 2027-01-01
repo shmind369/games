@@ -55,8 +55,9 @@ export class KickMotion {
       if (L[i].f !== frame) { const a = L[i - 1], b = L[i], t = (frame - a.f) / (b.f - a.f); L.splice(i, 0, { f: frame, pos: a.pos.clone().lerp(b.pos, t), q: Object.fromEntries(this.names.map((n) => [n, a.q[n].clone().slerp(b.q[n], t)])) }); }
       L[i].q[returns.L.swing.bone] = quat().set(...q).normalize();
     }
+    // follow は、蹴りの高さに合わせて脚を上げ下げする割合
     // 引き足: pose があるコマはその姿勢、at だけのコマは、蹴りの動きのそのコマまで巻き戻した姿勢
-    const poses = (ret) => ({ ...ret, keys: ret.keyframes.map((k) => (k.pose ? { f: k.frame, pos: v3(...k.modelPosition), q: Object.fromEntries(this.names.map((n) => [n, k.pose[n] ? quat().set(...k.pose[n]).normalize() : body.kb[n].quaternion.clone()])) } : { f: k.frame, at: k.at })) });
+    const poses = (ret) => ({ ...ret, keys: ret.keyframes.map((k) => (k.pose ? { f: k.frame, follow: k.follow, pos: v3(...k.modelPosition), q: Object.fromEntries(this.names.map((n) => [n, k.pose[n] ? quat().set(...k.pose[n]).normalize() : body.kb[n].quaternion.clone()])) } : { f: k.frame, at: k.at })) });
     this.src = { L, R }; this.ret = { L: poses(returns.L), R: poses(returns.R) };
     // 構えでは動かさない骨(帯・つま先)の、もとの向き
     const driven = new Set(body.map.map((m) => m.name));
@@ -118,7 +119,7 @@ export class KickMotion {
     const track = keys.map((k) => make(k));
     const ret = this.ret[spec.side], hit = track.find((k) => k.f === STRIKE);
     track.back = ret.keys.map((k) => {
-      if (k.at == null) return make(k, k.f < ret.low && spec.side === 'L' ? 1 : 0);
+      if (k.at == null) return make(k, k.follow ?? (k.f < ret.low && spec.side === 'L' ? 1 : 0));
       const i = track.findIndex((t) => t.f > k.at) - 1, a = track[i], c = track[i + 1], t = (k.at - a.f) / (c.f - a.f), foot = {};
       for (const x of ['Left', 'Right']) foot[x] = { p: a.foot[x].p.clone().lerp(c.foot[x].p, t), q: a.foot[x].q.clone().slerp(c.foot[x].q, t) };
       return { f: k.f, q: Object.fromEntries(this.names.map((n) => [n, a.q[n].clone().slerp(c.q[n], t)])), hip: a.hip.clone().lerp(c.hip, t), hipQ: a.hipQ.clone().slerp(c.hipQ, t), foot };
