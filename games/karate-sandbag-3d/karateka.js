@@ -10,6 +10,8 @@ import { KickMotion } from './kick.js';
 const FIST_R = 0.05;       // 拳の厚み [m](表面で止める位置)
 const BODY_GAP = 0.2;      // 踏み込んだとき、体の中心とバッグの表面の間に残す距離 [m]
 const TURN_SLACK = 0.26;   // 立っているとき、バッグの方向のずれをここまで許す [rad]
+const REACH = 0.58, LUNGE = 0.75, LUNGE_TIME = 0.16; // 突きが届く距離(バッグの表面から) [m]、踏み込んで届かせる距離の上限 [m] と時間 [s]
+const LEAD = 0.15;         // 揺れているバッグの、何秒先の位置へ踏み込むか [s]
 const SQUAT = 0.3;         // これより深く沈むときは、沈み方を浅くする [m]
 const NEXT = { UpperArm: 'Forearm', Forearm: 'Hand', UpperLeg: 'LowerLeg', LowerLeg: 'Foot' };
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _gq = new THREE.Quaternion();
@@ -51,15 +53,34 @@ export class Karateka extends Boxer {
     this.ankK = at(K.LeftFoot).y; this.ankD = at(this.bones.LeftFoot).y;
     this.group.add(body);
     this.kick = new KickMotion(this, kickClip, kickReturns, spinClip);
+    this.after = null;                                        // 予約中の技(突き → 蹴り、蹴り → 突き)
+    this.bagP = null; this.bagV = new THREE.Vector3();
     this.surface = null;                                      // { p, q, R, H, sink } 今のバッグ。sink = 打った所のへこみの深さ(main.js が毎フレーム入れる)
   }
 
-  /** 蹴る(kind は kick.js の KICKS の名前)。突きの途中なら受け付けない */
-  throwKick(kind) { if (!this.punch) this.kick.start(kind); }
-  throwPunch(kind) { if (!this.kick.now) super.throwPunch(kind); }
+  /** 蹴る(kind は kick.js の KICKS の名前)。突きの途中なら、その突きが打ち終わりしだい蹴る */
+  throwKick(kind) { if (this.punch) this.after = { kick: kind }; else { this.after = null; this.kick.start(kind); } }
+  /** 突く。蹴りの途中なら、構えに戻りしだい突く(予約は、最後に入力した1つだけ) */
+  throwPunch(kind) { if (this.kick.now) { this.kick.next = null; this.after = { punch: kind }; } else if (!this.after) { const first = !this.punch; super.throwPunch(kind); if (first) this._lunge(); } }
+  /** 届かない距離で突いたときは、前足で踏み込みながら打つ(右の蹴りのあとは、立ち位置が少し下がっているため) */
+  _lunge() {
+    const S = this.surface; if (!S || !this.punch) return;
+    const V = this.bagV, far = Math.hypot(S.p.x + V.x * LEAD - this.pos.x, S.p.z + V.z * LEAD - this.pos.y) - S.R - REACH;
+    if (far > 0.02 && far < LUNGE) { this.press = { left: far, t: 0, speed: far / LUNGE_TIME }; this.lunge = { t: 0, far }; }
+  }
+  _startAfter() {
+    const A = this.after, P = this.punch; if (!A) return;
+    if (A.punch) { if (!this.kick.now) { this.after = null; this.throwPunch(A.punch); } }
+    else if (!P || (!this.queue.length && P.t >= BOXER.cancelAt[P.kind] + BOXER.sameHandExtra)) { this.after = null; this.kick.start(A.kick); }
+  }
 
   update(dt, now, move, bag) {
-    this.kick.advance(dt, !!(move.x || move.z));
+    if (this.surface) { // バッグの動く速さ
+      if (this.bagP && dt > 0) this.bagV.copy(this.surface.p).sub(this.bagP).divideScalar(dt);
+      this.bagP = (this.bagP || new THREE.Vector3()).copy(this.surface.p);
+    }
+    this._startAfter();
+    this.kick.advance(dt, !!(move.x || move.z || this.after));
     if (this.kick.now) { move = { x: 0, z: 0 }; this.setDodge(null); bag = new THREE.Vector3(this.pos.x + 5 * Math.sin(this.yaw), 0, this.pos.y + 5 * Math.cos(this.yaw)); } // 蹴っている間の向きと立ち位置は kick.js が決める
     else if (!this.punch && !move.x && !move.z) { // 立っているだけのときは、バッグの小さな揺れを追って足ごと回らない(ずれが大きいときだけ向き直る)
       const dx = bag.x - this.pos.x, dz = bag.z - this.pos.y, d = Math.hypot(dx, dz); let e = Math.atan2(dx, dz) - this.yaw;
@@ -67,6 +88,7 @@ export class Karateka extends Boxer {
       bag = new THREE.Vector3(this.pos.x + d * Math.sin(this.yaw + e), 0, this.pos.y + d * Math.cos(this.yaw + e));
     }
     this._dt = dt;
+    if (this.lunge && (this.lunge.t += dt) >= LUNGE_TIME) this.lunge = null;
     super.update(dt, now, move, bag);
   }
 
@@ -103,7 +125,8 @@ export class Karateka extends Boxer {
     for (const side of ['Left', 'Right']) {
       this.group.worldToLocal(this.bones[side + 'Foot'].getWorldPosition(_a));
       const lift = this.hopY + 0.1 * this.hopLegs + 0.05 * (side === 'Left' ? this.footLift || 0 : drive);
-      _a.set(_a.x * s, this.ankK + THREE.MathUtils.clamp(_a.y - this.ankD, 0, lift) * s, _a.z * s - back);
+      const stride = this.lunge && side === 'Left' ? Math.sin((Math.PI * this.lunge.t) / LUNGE_TIME) * Math.min(0.07, this.lunge.far * 0.25) : 0;   // 踏み込む前足
+      _a.set(_a.x * s, this.ankK + THREE.MathUtils.clamp(_a.y - this.ankD, 0, lift) * s + stride, _a.z * s - back);
       const foot = K[side + 'Foot'];
       foot.getWorldQuaternion(_q);
       solveLegIK(K[side + 'UpperLeg'], K[side + 'LowerLeg'], foot, this.group.localToWorld(_a));

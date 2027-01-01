@@ -201,53 +201,48 @@ const endStick = (e) => {
 };
 bStick.addEventListener('pointerup', endStick);
 bStick.addEventListener('pointercancel', endStick);
-// ---- 攻撃は 6 つのボタン。パンチモードとキックモードで、同じ位置のボタンの技が入れ替わる ----
+// ---- 攻撃は 6 つのボタン。短く押すとパンチ(指を離した瞬間に出る)、長押しするとキック(HOLD_MS たった瞬間に出る) ----
 const ATTACKS = { // [ボタン, パンチ, パンチの表示, キック, キックの表示]
-  ljabBtn: ['jab', 'L JAB', 'highL', 'L\nHIGH'], rjabBtn: ['straight', 'R JAB', 'highR', 'R\nHIGH'],
-  lhookBtn: ['hookL', 'L HOOK', 'midL', 'L\nMIDDLE'], rhookBtn: ['hookR', 'R HOOK', 'midR', 'R\nMIDDLE'],
-  lupBtn: ['upperL', 'L UPPER', 'lowL', 'L\nLOW'], rupBtn: ['upperR', 'R UPPER', 'lowR', 'R\nLOW'],
+  ljabBtn: ['jab', 'L JAB', 'highL', 'HIGH'], rjabBtn: ['straight', 'R JAB', 'highR', 'HIGH'],
+  lhookBtn: ['hookL', 'L HOOK', 'midL', 'MIDDLE'], rhookBtn: ['hookR', 'R HOOK', 'midR', 'MIDDLE'],
+  lupBtn: ['upperL', 'L UPPER', 'lowL', 'LOW'], rupBtn: ['upperR', 'R UPPER', 'lowR', 'LOW'],
 };
 const ATTACK_KEYS = { KeyJ: 'ljabBtn', KeyZ: 'ljabBtn', KeyK: 'rjabBtn', KeyX: 'rjabBtn', KeyU: 'lhookBtn', KeyI: 'rhookBtn', KeyN: 'lupBtn', KeyM: 'rupBtn' };
-const MODE_KEY = 'karateSandbag.mode';
-let kickMode = false;
-try { kickMode = localStorage.getItem(MODE_KEY) === 'kick'; } catch { /* 保存できない設定のブラウザ */ }
-const attack = (id) => { const [punch, , kick] = ATTACKS[id]; if (kickMode) karateka?.throwKick(kick); else karateka?.throwPunch(punch); };
-let tipTimer = 0;
+const HOLD_MS = 200;
+document.documentElement.style.setProperty('--hold-time', HOLD_MS + 'ms');
+// 短いバッグで初めてローキックを出したときの案内
+let tipTimer = 0, tipShown = false;
 const hideTip = () => { clearTimeout(tipTimer); $('tip').hidden = true; };
-function showMode() {
-  document.body.classList.toggle('kick', kickMode);
-  for (const id in ATTACKS) { $(id).textContent = ATTACKS[id][kickMode ? 3 : 1]; if (kickMode) $(id).setAttribute('aria-label', KICKS[ATTACKS[id][2]].label + (ATTACKS[id][2].startsWith('high') ? '(長押しで後ろ回し蹴り)' : '')); else $(id).removeAttribute('aria-label'); }
-  for (const b of $('modeSwitch').children) b.setAttribute('aria-pressed', (b.dataset.mode === 'kick') === kickMode);
-}
-function setKickMode(on) {
-  if (on === kickMode) return;
-  cancelHolds(); kickMode = on; showMode(); hideTip();
-  if (on && setting.len < 130) { $('tip').hidden = false; tipTimer = setTimeout(hideTip, 7000); }
-  try { localStorage.setItem(MODE_KEY, on ? 'kick' : 'punch'); } catch { /* 保存できない設定のブラウザ */ }
-}
-for (const b of $('modeSwitch').children) b.addEventListener('click', () => setKickMode(b.dataset.mode === 'kick'));
 $('tipBtn').addEventListener('click', () => { change({ len: 150 }); hideTip(); });
-showMode();
-// ---- キックモードのハイキックは、長押しで後ろ回し蹴り。短く押したときは、指を離した瞬間にハイキックを出す ----
-const HOLD_MS = 280, SPIN = { ljabBtn: 'spinL', rjabBtn: 'spinR' };
-const holds = {}; // 押している途中のボタン: { timer }
-function press(id) {
-  if (!kickMode || !SPIN[id]) { attack(id); return; }
+const holds = {}; // 押している途中のボタン: { t0: 押した時刻, timer, frame }
+function press(id, t0) {
   if (holds[id]) return;
   $(id).classList.add('hold');
-  holds[id] = { timer: setTimeout(() => { endHold(id); karateka?.throwKick(SPIN[id]); }, HOLD_MS) };
+  const h = holds[id] = { t0 };
+  // 画面が一瞬重くなっても短押しを長押しと間違えないよう、たまっている「離した」の知らせを先に受け取れる、次の描画の直前に決める
+  h.timer = setTimeout(() => { h.frame = requestAnimationFrame(() => kickBy(id)); }, HOLD_MS);
 }
-function endHold(id) { const h = holds[id]; if (!h) return false; clearTimeout(h.timer); delete holds[id]; $(id).classList.remove('hold'); return true; }
-const release = (id) => { if (endHold(id)) attack(id); };
+function endHold(id) { const h = holds[id]; if (!h) return null; clearTimeout(h.timer); if (h.frame) cancelAnimationFrame(h.frame); delete holds[id]; $(id).classList.remove('hold'); return h; }
+function kickBy(id) {
+  if (!endHold(id)) return;
+  const kick = ATTACKS[id][2]; karateka?.throwKick(kick);
+  if (KICKS[kick].height === 'low' && setting.len < 130 && !tipShown) { tipShown = true; $('tip').hidden = false; tipTimer = setTimeout(hideTip, 7000); }
+}
+/** 離した: 実際に押していた時間で、パンチかキックかを決める */
+function release(id, t1) {
+  const h = holds[id]; if (!h) return;
+  if (t1 - h.t0 >= HOLD_MS) kickBy(id); else { endHold(id); karateka?.throwPunch(ATTACKS[id][0]); }
+}
 const cancelHolds = () => { for (const id in holds) endHold(id); };
 for (const id in ATTACKS) {
-  const b = $(id);
+  const b = $(id), [, punch, kick, name] = ATTACKS[id];
+  b.innerHTML = `${punch}<small>${name}</small>`; b.setAttribute('aria-label', `${punch}(長押しで${KICKS[kick].label})`);
   b.addEventListener('pointerdown', (e) => {
     e.preventDefault(); e.stopPropagation();
     try { b.setPointerCapture(e.pointerId); } catch { /* 合成イベント等 */ }
-    press(id);
+    press(id, e.timeStamp);
   });
-  b.addEventListener('pointerup', () => release(id));
+  b.addEventListener('pointerup', (e) => release(id, e.timeStamp));
   b.addEventListener('pointercancel', () => endHold(id));
   b.addEventListener('contextmenu', (e) => e.preventDefault());
 }
@@ -255,13 +250,12 @@ const keys = new Set();
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return; // バッグ設定のつまみの操作中
   keys.add(e.code);
-  if (!e.repeat && ATTACK_KEYS[e.code]) press(ATTACK_KEYS[e.code]);
-  if (!e.repeat && e.code === 'KeyC') setKickMode(!kickMode);
+  if (!e.repeat && ATTACK_KEYS[e.code]) press(ATTACK_KEYS[e.code], e.timeStamp);
   if (e.code.startsWith('Arrow') && e.target.tagName !== 'INPUT') e.preventDefault();
 });
 window.addEventListener('keyup', (e) => {
   keys.delete(e.code);
-  if (ATTACK_KEYS[e.code]) release(ATTACK_KEYS[e.code]);
+  if (ATTACK_KEYS[e.code]) release(ATTACK_KEYS[e.code], e.timeStamp);
 });
 window.addEventListener('blur', () => { keys.clear(); cancelHolds(); });
 // ---- スティックの倒し量で 待機 / 回避 / 移動 を切り替える(stickModes.js) ----
