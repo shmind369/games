@@ -9,7 +9,7 @@
       margin: 0; height: 100%; height: 100dvh; overflow: hidden;
       overscroll-behavior: none; background: #1d1610;
       font-family: system-ui, sans-serif; color: #e8ebef;
-      touch-action: none; -webkit-user-select: none; user-select: none;
+      touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
       -webkit-text-size-adjust: 100%;
     }
     canvas#game { display: block; touch-action: none; position: fixed; inset: 0; }
@@ -87,6 +87,10 @@
     #modeSwitch button[aria-pressed="true"] { background: #c0392b; }
     body.kick #modeSwitch button[aria-pressed="true"], body.kick .pBtn { background: #1f5fa8; }
     body.kick .pBtn { white-space: pre-line; }
+    /* 長押し中のハイキックボタン: 後ろ回し蹴りが出るまで、輪が満ちていく */
+    @property --hold { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+    .pBtn.hold::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; pointer-events: none; background: conic-gradient(#ffd166 var(--hold), rgba(255,255,255,0.18) 0); -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 6px), #000 calc(100% - 5px)); mask: radial-gradient(closest-side, transparent calc(100% - 6px), #000 calc(100% - 5px)); animation: hold 0.28s linear forwards; }
+    @keyframes hold { to { --hold: 360deg; } }
     /* 短いバッグでキックに切り替えたときの案内 */
     #tip { position: fixed; left: 50%; transform: translateX(-50%); top: calc(54px + env(safe-area-inset-top)); width: max-content; max-width: calc(100% - 20px); box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 10px; background: rgba(29,22,16,0.94); color: #f3ead6; font-size: 13px; line-height: 1.4; }
     #tip[hidden] { display: none; }
@@ -182,7 +186,7 @@
     <button id="rjabBtn" class="pBtn R r1">R JAB</button>
     <button id="rhookBtn" class="pBtn R r2">R HOOK</button>
     <button id="rupBtn" class="pBtn R r3">R UPPER</button>
-    <div id="bHint">スティック 少し倒す=回避(左右=スリップ / 上=ダッキング / 下=スウェー)・大きく倒す=ステップ移動<br>6つのボタンで攻撃 ・ パンチ/キックで切り替え ・ 画面ドラッグで視点 ・ PC: WASD 移動 / 矢印 回避 / 攻撃 J・K / U・I / N・M ・ 切り替え C</div>
+    <div id="bHint">スティック 少し倒す=回避(左右=スリップ / 上=ダッキング / 下=スウェー)・大きく倒す=ステップ移動<br>6つのボタンで攻撃(ハイキックは長押しで後ろ回し蹴り) ・ パンチ/キックで切り替え ・ 画面ドラッグで視点 ・ PC: WASD 移動 / 矢印 回避 / 攻撃 J・K / U・I / N・M ・ 切り替え C</div>
   </div>
 
   <div id="tip" role="status" hidden><span>バッグが短いので、ローキックも腰の高さに当たります</span><button id="tipBtn">長さ150cmにする</button></div>
