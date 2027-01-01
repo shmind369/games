@@ -18,13 +18,13 @@ const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3
 export class Karateka extends Boxer {
   static async load(scene) {
     const json = (n) => fetch(`./assets/${n}.json`).then((r) => { if (!r.ok) throw new Error(n); return r.json(); });
-    const [gltf, idle, jab, straight, kick] = await Promise.all([
-      new GLTFLoader().loadAsync('./assets/karateka.glb'), json('fightIdleUsa'), json('leftJabInPlace1'), json('rightStraight'), json('spinRoundhouseRight'),
+    const [gltf, idle, jab, straight, kick, kickReturn] = await Promise.all([
+      new GLTFLoader().loadAsync('./assets/karateka.glb'), json('fightIdleUsa'), json('leftJabInPlace1'), json('rightStraight'), json('spinRoundhouseRight'), json('leftKickReturn'),
     ]);
-    return new Karateka(scene, gltf, idle, { jab, straight }, kick);
+    return new Karateka(scene, gltf, idle, { jab, straight }, kick, kickReturn);
   }
 
-  constructor(scene, gltf, idle, clips, kickClip) {
+  constructor(scene, gltf, idle, clips, kickClip, kickReturn) {
     super(scene, idle, clips);
     const body = this.body = gltf.scene, K = this.kb = {};
     body.traverse((o) => {
@@ -50,7 +50,7 @@ export class Karateka extends Boxer {
     this.hipK = at(K.Hips); this.hipD = at(this.bones.Hips);
     this.ankK = at(K.LeftFoot).y; this.ankD = at(this.bones.LeftFoot).y;
     this.group.add(body);
-    this.kick = new KickMotion(this, kickClip);
+    this.kick = new KickMotion(this, kickClip, kickReturn);
     this.surface = null;                                      // { p, q, R, H, sink } 今のバッグ。sink = 打った所のへこみの深さ(main.js が毎フレーム入れる)
   }
 
@@ -59,7 +59,7 @@ export class Karateka extends Boxer {
   throwPunch(kind) { if (!this.kick.now) super.throwPunch(kind); }
 
   update(dt, now, move, bag) {
-    this.kick.advance(dt);
+    this.kick.advance(dt, !!(move.x || move.z));
     if (this.kick.now) { move = { x: 0, z: 0 }; this.setDodge(null); bag = new THREE.Vector3(this.pos.x + 5 * Math.sin(this.yaw), 0, this.pos.y + 5 * Math.cos(this.yaw)); } // 蹴っている間の向きと立ち位置は kick.js が決める
     else if (!this.punch && !move.x && !move.z) { // 立っているだけのときは、バッグの小さな揺れを追って足ごと回らない(ずれが大きいときだけ向き直る)
       const dx = bag.x - this.pos.x, dz = bag.z - this.pos.y, d = Math.hypot(dx, dz); let e = Math.atan2(dx, dz) - this.yaw;
