@@ -40,7 +40,7 @@
     #bStick .z65 { width: 115px; height: 115px; margin: -58px 0 0 -58px; border: 1px solid rgba(255,209,102,0.7); } /* 82%: ここから移動 */
     #bStick[data-mode="dodge"] { border-color: rgba(120,200,255,0.9); }
     #bStick[data-mode="move"] { border-color: rgba(255,209,102,0.95); }
-    #bMode { position: fixed; left: 50%; margin-left: -130px; bottom: calc(246px + env(safe-area-inset-bottom));
+    #bMode { position: fixed; left: 50%; margin-left: -130px; bottom: calc(200px + env(safe-area-inset-bottom));
       width: 260px; white-space: nowrap; text-align: center; font-size: 12px; font-weight: 700; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.8); pointer-events: none; }
     #bNub {
       position: absolute; left: 50%; top: 50%; width: 62px; height: 62px; margin: -31px 0 0 -31px; border-radius: 50%;
@@ -52,7 +52,7 @@
     }
     .pBtn:active { transform: scale(0.92); }
     /* 攻撃ボタン(6つ): パッドの左に左手(JAB / HOOK / UPPER)、右に右手。上から JAB・HOOK・UPPER、真ん中の段は少し外側へ */
-    .pBtn { width: 64px; height: 64px; font-size: 12px; letter-spacing: 0; line-height: 1.1; background: #c0392b; padding: 0; }
+    .pBtn { width: 64px; height: 64px; font-size: 11px; letter-spacing: 0; line-height: 1.1; background: #c0392b; padding: 0; }
     .pBtn.r1 { bottom: calc(156px + env(safe-area-inset-bottom)); }
     .pBtn.r2 { bottom: calc(84px + env(safe-area-inset-bottom)); }
     .pBtn.r3 { bottom: calc(12px + env(safe-area-inset-bottom)); }
@@ -62,7 +62,8 @@
     .pBtn.R.r2 { right: max(calc(4px + env(safe-area-inset-right)), calc(50% - 182px)); }
     /* 幅の狭い画面(iPhone SE など)では、パッドの大きさは保ったままボタンを小さくして重ならないように */
     @media (max-width: 360px) {
-      .pBtn { width: 54px; height: 54px; font-size: 10px; }
+      .pBtn { width: 54px; height: 54px; font-size: 9px; }
+      .pBtn small { font-size: 9px; margin-top: 2px; }
       .pBtn.r1 { bottom: calc(150px + env(safe-area-inset-bottom)); }
       .pBtn.r2 { bottom: calc(86px + env(safe-area-inset-bottom)); }
       .pBtn.r3 { bottom: calc(22px + env(safe-area-inset-bottom)); }
@@ -71,7 +72,7 @@
       .pBtn.R.r1, .pBtn.R.r3 { right: calc(14px + env(safe-area-inset-right)); }
       .pBtn.R.r2 { right: calc(3px + env(safe-area-inset-right)); }
     }
-    #bHint { animation: hintFade 1s 8s forwards; position: fixed; left: 0; right: 0; bottom: calc(268px + env(safe-area-inset-bottom)); text-align: center; color: rgba(255,255,255,0.85); font-size: 11px; pointer-events: none; text-shadow: 0 1px 3px rgba(0,0,0,0.95), 0 0 6px rgba(0,0,0,0.8); }
+    #bHint { animation: hintFade 1s 8s forwards; position: fixed; left: 0; right: 0; bottom: calc(222px + env(safe-area-inset-bottom)); text-align: center; color: rgba(255,255,255,0.85); font-size: 11px; pointer-events: none; text-shadow: 0 1px 3px rgba(0,0,0,0.95), 0 0 6px rgba(0,0,0,0.8); }
 
     @keyframes hintFade { to { opacity: 0; } }
 
@@ -81,17 +82,13 @@
       background: rgba(10,14,20,0.65); color: #fff; font-size: 13px; font-weight: 700; touch-action: manipulation;
     }
 
-    /* パンチ / キックの切り替え(移動パッドの上) */
-    #modeSwitch { position: fixed; left: 50%; margin-left: -84px; width: 168px; height: 38px; bottom: calc(200px + env(safe-area-inset-bottom)); display: flex; gap: 3px; padding: 3px; box-sizing: border-box; border-radius: 19px; background: rgba(8,11,16,0.8); }
-    #modeSwitch button { flex: 1; border: 0; border-radius: 16px; background: transparent; color: #fff; font: inherit; font-size: 13px; font-weight: 700; touch-action: manipulation; }
-    #modeSwitch button[aria-pressed="true"] { background: #c0392b; }
-    body.kick #modeSwitch button[aria-pressed="true"], body.kick .pBtn { background: #1f5fa8; }
-    body.kick .pBtn { white-space: pre-line; }
-    /* 長押し中のハイキックボタン: 後ろ回し蹴りが出るまで、輪が満ちていく */
+    /* ボタンの下の段: 長押しで出るキック */
+    .pBtn small { display: block; margin-top: 3px; font-size: 10px; letter-spacing: 0; color: #ffd166; }
+    /* 長押し中のボタン: キックが出るまで、輪が満ちていく */
     @property --hold { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
-    .pBtn.hold::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; pointer-events: none; background: conic-gradient(#ffd166 var(--hold), rgba(255,255,255,0.18) 0); -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 6px), #000 calc(100% - 5px)); mask: radial-gradient(closest-side, transparent calc(100% - 6px), #000 calc(100% - 5px)); animation: hold 0.28s linear forwards; }
+    .pBtn.hold::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; pointer-events: none; background: conic-gradient(#ffd166 var(--hold), rgba(255,255,255,0.18) 0); -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 6px), #000 calc(100% - 5px)); mask: radial-gradient(closest-side, transparent calc(100% - 6px), #000 calc(100% - 5px)); animation: hold var(--hold-time, 200ms) linear forwards; }
     @keyframes hold { to { --hold: 360deg; } }
-    /* 短いバッグでキックに切り替えたときの案内 */
+    /* 短いバッグでローキックを出したときの案内 */
     #tip { position: fixed; left: 50%; transform: translateX(-50%); top: calc(54px + env(safe-area-inset-top)); width: max-content; max-width: calc(100% - 20px); box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 10px; background: rgba(29,22,16,0.94); color: #f3ead6; font-size: 13px; line-height: 1.4; }
     #tip[hidden] { display: none; }
     #tip button { flex: none; min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: #f3ead6; color: #2a1d12; font: inherit; font-weight: 700; touch-action: manipulation; }
@@ -179,14 +176,13 @@
     <button id="setBtn" aria-expanded="false" aria-controls="sheet">⚙ バッグ設定</button>
     <div id="bStick"><div class="zone z15"></div><div class="zone z35"></div><div class="zone z65"></div><div id="bNub"></div></div>
     <div id="bMode">待機</div>
-    <div id="modeSwitch" role="group" aria-label="攻撃の種類"><button data-mode="punch">パンチ</button><button data-mode="kick">キック</button></div>
     <button id="ljabBtn" class="pBtn L r1">L JAB</button>
     <button id="lhookBtn" class="pBtn L r2">L HOOK</button>
     <button id="lupBtn" class="pBtn L r3">L UPPER</button>
     <button id="rjabBtn" class="pBtn R r1">R JAB</button>
     <button id="rhookBtn" class="pBtn R r2">R HOOK</button>
     <button id="rupBtn" class="pBtn R r3">R UPPER</button>
-    <div id="bHint">スティック 少し倒す=回避(左右=スリップ / 上=ダッキング / 下=スウェー)・大きく倒す=ステップ移動<br>6つのボタンで攻撃(ハイキックは長押しで後ろ回し蹴り) ・ パンチ/キックで切り替え ・ 画面ドラッグで視点 ・ PC: WASD 移動 / 矢印 回避 / 攻撃 J・K / U・I / N・M ・ 切り替え C</div>
+    <div id="bHint">スティック 少し倒す=回避(左右=スリップ / 上=ダッキング / 下=スウェー)・大きく倒す=ステップ移動<br>6つのボタン 短く押す=パンチ ・ 長押し=キック<br>画面ドラッグで視点 ・ PC: WASD 移動 / 矢印 回避 / 攻撃 J・K / U・I / N・M(長押しでキック)</div>
   </div>
 
   <div id="tip" role="status" hidden><span>バッグが短いので、ローキックも腰の高さに当たります</span><button id="tipBtn">長さ150cmにする</button></div>
