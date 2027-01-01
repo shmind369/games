@@ -4,7 +4,8 @@
 //  - 空振り: 元の動きのとおり振り抜いて1回転し、構えに戻る
 //  - ヒット: 当たった瞬間に、伸びきった姿勢(STRIKE のコマ)で一瞬止まり、足を引いて構えに戻る。
 //    すねの位置は、そのコマでバッグのへこみにちょうど収まるように決める
-//  - 左がヒットしたときの引き足は assets/leftKickReturn.json(体の前へ畳んで下ろす)。ハイの動きを、ミドルとローにも使う
+//  - ヒットしたときの引き足は、左が assets/leftKickReturn.json(膝を前に畳んで下ろす。ハイの動き)、
+//    右が assets/rightKickReturn.json(体の横から回して後ろへ下ろす。ミドルの動き)。それぞれ3つの高さに使う
 // 座標はモデル全体の座標系(+Z = 正面、+X = 本人の左、+Y = 上)
 import * as THREE from 'three';
 import { rotateBoneWorld, solveLegIK } from './boxer.js';
@@ -26,10 +27,8 @@ const MISS_OUT = 19;                         // 空振り: 1回転したあと�
 const PLANT = [BLEND_IN, 15];                // 軸足が床についているコマの範囲(このあと、元の動きで踏みかえる)
 export const HIT_STOP = 0.07;                // ヒット: 空手家もバッグも止まる時間 [s]
 const HOLD = HIT_STOP + 0.04;                // ヒット: 当たった姿勢を保つ時間 [s]
-const BACK_RATE = 24, BACK_TO = 3.6;         // ヒット: 足を引く速さ [コマ/s]、そこまで巻き戻すコマ
-const HIT_OUT = 0.2;                         // ヒット: 構えへ戻し始める時間 [s]
 const SETTLE = 0.26, STEP = 0.16;            // 構えへ戻す時間、軸足を踏み直す時間 [s]
-const RETURN_FIN = 4, RETURN_LOW = 7;          // 左の引き足: 立ち位置を移し始めるコマ、足が下りているコマ(ここから先は、次の入力があれば早送りする)
+const RETURN_FIN = 4;                        // ヒット: 立ち位置を移し始めるコマ
 const LEG_R = 0.058, LEG_ANGLE = 0.3;        // すねの太さ [m]、当たる瞬間の脚の、正面からの角度 [rad]
 const REAIM = 0.18;                          // 蹴りの途中で、狙いを直してよい距離 [m]
 const SWING_W2 = 7.2;                        // バッグの振り子の速さの2乗(位置の先読み用)
@@ -44,20 +43,21 @@ const heading = (v) => Math.atan2(v.x, v.z);
 const other = (n) => (n.startsWith('Left') ? 'Right' + n.slice(4) : n.startsWith('Right') ? 'Left' + n.slice(5) : /^Belt[LR]/.test(n) ? 'Belt' + (n[4] === 'L' ? 'R' : 'L') + n.slice(5) : n);
 
 export class KickMotion {
-  /** body: Karateka、clip: 回し蹴りの動き、ret: 左の引き足の動き */
-  constructor(body, clip, ret) {
+  /** body: Karateka、clip: 回し蹴りの動き、returns: 引き足の動き { L, R } */
+  constructor(body, clip, returns) {
     this.b = body; this.now = null; this.next = null; this.hit = null; this.prevBag = null;
-    this.names = [...new Set([...clip.boneNames, ...Object.keys(ret.keyframes[0].pose)])].filter((n) => body.kb[n]);
+    this.names = [...new Set([...clip.boneNames, ...Object.keys(returns.L.keyframes[0].pose)])].filter((n) => body.kb[n]);
     const R = clip.keyframes.map((k) => ({ f: k.frame, pos: v3(...k.modelPosition), q: Object.fromEntries(this.names.map((n) => [n, k.pose[n] ? quat().set(...k.pose[n]).normalize() : body.kb[n].quaternion.clone()])) }));
     const L = R.map((k) => ({ f: k.f, pos: v3(-k.pos.x, k.pos.y, k.pos.z), q: Object.fromEntries(this.names.map((n) => { if (!clip.boneNames.includes(n)) return [n, k.q[n]]; const q = k.q[other(n)]; return [n, quat().set(q.x, -q.y, -q.z, q.w)]; })) }));
     // 左の蹴り足の、畳んで持ち上げる途中の形を置きかえる
-    for (const { frame, q } of ret.swing.keys) {
+    for (const { frame, q } of returns.L.swing.keys) {
       let i = L.findIndex((k) => k.f >= frame);
       if (L[i].f !== frame) { const a = L[i - 1], b = L[i], t = (frame - a.f) / (b.f - a.f); L.splice(i, 0, { f: frame, pos: a.pos.clone().lerp(b.pos, t), q: Object.fromEntries(this.names.map((n) => [n, a.q[n].clone().slerp(b.q[n], t)])) }); }
-      L[i].q[ret.swing.bone] = quat().set(...q).normalize();
+      L[i].q[returns.L.swing.bone] = quat().set(...q).normalize();
     }
-    const back = ret.keyframes.map((k) => ({ f: k.frame, pos: v3(...k.modelPosition), q: Object.fromEntries(this.names.map((n) => [n, k.pose[n] ? quat().set(...k.pose[n]).normalize() : body.kb[n].quaternion.clone()])) }));
-    this.src = { L, R, back, backEnd: ret.toStance };
+    // 引き足: pose があるコマはその姿勢、at だけのコマは、蹴りの動きのそのコマまで巻き戻した姿勢
+    const poses = (ret) => ({ ...ret, keys: ret.keyframes.map((k) => (k.pose ? { f: k.frame, pos: v3(...k.modelPosition), q: Object.fromEntries(this.names.map((n) => [n, k.pose[n] ? quat().set(...k.pose[n]).normalize() : body.kb[n].quaternion.clone()])) } : { f: k.frame, at: k.at })) });
+    this.src = { L, R }; this.ret = { L: poses(returns.L), R: poses(returns.R) };
     // 構えでは動かさない骨(帯・つま先)の、もとの向き
     const driven = new Set(body.map.map((m) => m.name));
     this.loose = this.names.filter((n) => !driven.has(n)).map((n) => [body.kb[n], body.kb[n].quaternion.clone()]);
@@ -116,7 +116,26 @@ export class KickMotion {
       return out;
     };
     const track = keys.map((k) => make(k));
-    if (spec.side === 'L') track.back = this.src.back.map((k) => make(k, k.f < RETURN_LOW ? 1 : 0));
+    const ret = this.ret[spec.side], hit = track.find((k) => k.f === STRIKE);
+    track.back = ret.keys.map((k) => {
+      if (k.at == null) return make(k, k.f < ret.low && spec.side === 'L' ? 1 : 0);
+      const i = track.findIndex((t) => t.f > k.at) - 1, a = track[i], c = track[i + 1], t = (k.at - a.f) / (c.f - a.f), foot = {};
+      for (const x of ['Left', 'Right']) foot[x] = { p: a.foot[x].p.clone().lerp(c.foot[x].p, t), q: a.foot[x].q.clone().slerp(c.foot[x].q, t) };
+      return { f: k.f, q: Object.fromEntries(this.names.map((n) => [n, a.q[n].clone().slerp(c.q[n], t)])), hip: a.hip.clone().lerp(c.hip, t), hipQ: a.hipQ.clone().slerp(c.hipQ, t), foot };
+    });
+    if (ret.strike) { // 当たる瞬間の蹴り足の向きを直す(バッグが短くて高さを変えたときは、そのまま)
+      const S = ret.strike;
+      if (S.height === spec.height && h === spec.h) {
+        const turn = (k, amt) => {
+          for (const n of this.names) K[n].quaternion.copy(k.q[n]);
+          this._setHips(k.hip, k.hipQ); K[S.bone].quaternion.multiply(quat().slerp(quat().set(...S.turn), amt)); K[S.bone].updateMatrixWorld(true);
+          k.q[S.bone] = K[S.bone].quaternion.clone(); k.foot[side] = { p: this._pos(K[side + 'Foot']), q: this._rot(K[side + 'Foot']) };
+          if (k.f === STRIKE) { k.o = this._pos(hipBone); k.s = this._shin(side); }
+        };
+        turn(hit, 1); const next = track[track.indexOf(hit) + 1]; if (next) turn(next, 0.5);
+      }
+      track.back.unshift({ ...hit, f: 0 }, { ...hit, f: S.hold });
+    }
     return track;
   }
 
@@ -153,7 +172,7 @@ export class KickMotion {
   advance(dt, moving = false) {
     const N = this.now; if (!N) return;
     if (!N.track) return;
-    if (N.landed && N.track.back && N.tau * FPS > RETURN_LOW && (this.next || moving)) dt *= 2;
+    if (N.landed && N.tau * FPS > this.ret[N.spec.side].low && (this.next || moving)) dt *= 2;
     if (N.fin) { // 構えへ戻す: 立ち位置と向きを、軸足に合わせた所へ移していく
       const F = N.fin, k = smooth((F.t += dt) / SETTLE);
       this.b.pos.set(F.p0.x + (F.p1.x - F.p0.x) * k, F.p0.y + (F.p1.y - F.p0.y) * k); this.b.yaw = F.y0 + F.dy * k;
@@ -177,7 +196,7 @@ export class KickMotion {
     }
     const x = p.x + a.x * Math.cos(yaw) + a.z * Math.sin(yaw), z = p.y - a.x * Math.sin(yaw) + a.z * Math.cos(yaw), far = Math.hypot(x - N.plant.x, z - N.plant.z);
     let dy = yaw - b.yaw; dy -= Math.round(dy / (Math.PI * 2)) * Math.PI * 2;
-    N.fin = { t: 0, p0: b.pos.clone(), p1: p, y0: b.yaw, dy, far, to: v3(x, N.plant.y, z), end: N.landed && N.track.back ? this.src.backEnd / FPS - N.tau : SETTLE + (far > 0.03 ? STEP - 0.03 : 0) };
+    N.fin = { t: 0, p0: b.pos.clone(), p1: p, y0: b.yaw, dy, far, to: v3(x, N.plant.y, z), end: N.landed ? this.ret[N.spec.side].toStance / FPS - N.tau : SETTLE + (far > 0.03 ? STEP - 0.03 : 0) };
   }
 
   /** コマ u の姿勢を、構え(base)と混ぜて骨へ書く。w: 蹴りの割合 */
@@ -199,11 +218,12 @@ export class KickMotion {
         if (F) { const m = clamp((F.t - (F.end - STEP)) / STEP, 0, 1); at.lerp(T === N.track.back ? rest : b.group.worldToLocal(F.to.clone()), smooth(m)); lift = arc(m) * 0.06 * Math.min(1, F.far / 0.08); }
         else if (!N.landed) hold = 1 - smooth((u - PLANT[1]) / 1.5);      // 空振り: 元の動きの踏みかえへ
         if (hold > 0) {
-          at.y = toe.clone().applyQuaternion(q).add(p).y * (F ? w : 1) + (F ? rest.y * (1 - w) : 0) + lift;
+          const own = toe.clone().applyQuaternion(q).add(p).y;
+          at.y = (T === N.track.back ? Math.min(own, at.y + 0.005) : own) * (F ? w : 1) + (F ? rest.y * (1 - w) : 0) + lift;
           this._setAnkle(side, p.lerp(at.sub(toe.clone().applyQuaternion(tq)), hold), tq); continue;
         }
       }
-      if (T === N.track.back) { // 左の引き足: 動きのとおりに下ろす(床より下へは行かせない)
+      if (T === N.track.back) { // 引き足: 動きのとおりに下ろす(床より下へは行かせない)
         const at = this._pos(K[side + 'Foot']); if (at.y < b.ankK - 0.012) this._setAnkle(side, at.setY(b.ankK - 0.012), this._rot(K[side + 'Foot']));
         continue;
       }
@@ -248,9 +268,9 @@ export class KickMotion {
         N.move.lerp(to, 0.3);
       }
       const side = N.spec.side === 'L' ? 'Left' : 'Right', sup = other(side);
-      if (!N.fin && (N.landed ? N.tau >= (N.track.back ? RETURN_FIN / FPS : HIT_OUT) : N.u >= MISS_OUT)) { if (!N.landed) N.plant = N.lastToe; this._finish(N, sup, base); }
+      if (!N.fin && (N.landed ? N.tau >= RETURN_FIN / FPS : N.u >= MISS_OUT)) { if (!N.landed) N.plant = N.lastToe; this._finish(N, sup, base); }
       const back = N.landed && N.track.back, lastF = back && back[back.length - 1].f;
-      const out = back ? 1 - clamp((N.tau * FPS - lastF) / (this.src.backEnd - lastF), 0, 1) : N.fin ? 1 - smooth(N.fin.t / SETTLE) : 1;
+      const out = back ? 1 - clamp((N.tau * FPS - lastF) / (this.ret[N.spec.side].toStance - lastF), 0, 1) : N.fin ? 1 - smooth(N.fin.t / SETTLE) : 1;
       if (!N.landed) {
         // 振っている間は、1フレームの動きを細かく刻んで、触れた瞬間を見つける
         if (N.u > WINDOW[0] && N.from < WINDOW[1]) {
@@ -271,13 +291,11 @@ export class KickMotion {
         if (!N.plant && N.u >= PLANT[0]) N.plant = this._toe(sup);
       } else {
         // 当たった姿勢で止まる → 足を引く
-        if (!back && N.tau < HOLD) this._write(N, N.u, 1, base);
-        else {
-          if (back) this._write(N, Math.min(N.tau * FPS, lastF), out, base, back);
-          else this._write(N, Math.max(BACK_TO, N.u - (N.tau - HOLD) * BACK_RATE * smooth((N.tau - HOLD) / 0.08 + 0.3)), out, base);
+        this._write(N, Math.min(N.tau * FPS, lastF), out, base, back);
+        if (N.tau >= HOLD) {
           // 戻ってきたバッグに脚がめり込むなら、外へよける
           const step = quat().setFromAxisAngle(UP, (side === 'Left' ? 1 : -1) * 0.03);
-          for (let i = 0; i < (back ? (N.tau < HOLD ? 0 : 30 * out) : 30) && this._deepest(side, surf).d > (surf.sink || 0) + 0.02; i++) { rotateBoneWorld(K[side + 'UpperLeg'], step); K[side + 'UpperLeg'].updateMatrixWorld(true); }
+          for (let i = 0; i < 30 * out && this._deepest(side, surf).d > (surf.sink || 0) + 0.02; i++) { rotateBoneWorld(K[side + 'UpperLeg'], step); K[side + 'UpperLeg'].updateMatrixWorld(true); }
         }
       }
     }
