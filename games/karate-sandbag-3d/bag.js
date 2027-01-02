@@ -148,14 +148,14 @@ export class BagView {
 
   /**
    * 打たれた所を変形させる。point / dir: バッグの座標での、当たった点と力の向き。impulse [N·s]
-   * slope: へこみの傾き(すねの向き)。leg: 蹴り足の [ひざ, 足首, つま先]。kick: 'high' / 'mid' / 'low' / 'spin'(蹴り)。蹴りは横に長くへこみ、バッグ全体がくの字に曲がる
+   * slope: へこみの傾き(すねの向き)。leg: 蹴り足の [ひざ, 足首, つま先]。kick: 'high' / 'mid' / 'low' / 'spin' / 'jump'(蹴り)。蹴りは横に長くへこみ、バッグ全体がくの字に曲がる
    */
   dent(point, dir, impulse, kick, slope = 0, leg = null) {
     const L = this.spec.length;
     const a = Math.atan2(point.x, point.z), n = new THREE.Vector3(Math.sin(a), 0, Math.cos(a)), d = dir.clone().setY(0).normalize();
     this.hits.push({
       t: 0, leg, carve: null, a, y: point.y, n, d, c: Math.cos(slope), s: Math.sin(slope), ...this._size(impulse, kick),
-      w: kick ? 0.18 : 0.095, h: kick ? 0.085 : 0.09,          // へこみの広がり(横・縦) [m]
+      w: kick === 'jump' ? 0.125 : kick ? 0.18 : 0.095, h: kick ? 0.085 : 0.09,          // へこみの広がり(横・縦) [m]
       y0: THREE.MathUtils.clamp(point.y, -L * 0.28, L * 0.28),  // くの字の折れ目の高さ
     });
     if (this.hits.length > 6) this.hits.shift();
@@ -166,7 +166,7 @@ export class BagView {
     const { mass, length: L, diameter } = this.spec, soft = THREE.MathUtils.clamp(Math.pow(30 / mass, 0.25), 0.72, 1.15);
     return {
       depth: Math.min(DENT_MAX, (0.05 + impulse * 0.0016) * Math.sqrt(soft), diameter * 0.26) * (kick ? 0.68 : 1),
-      bend: kick ? { high: 0.085, mid: 0.125, low: 0.095, spin: 0.1 }[kick] * soft * Math.min(1.25, Math.max(0.6, L)) : 0,
+      bend: kick ? { high: 0.085, mid: 0.125, low: 0.095, spin: 0.1, jump: 0.135 }[kick] * soft * Math.min(1.25, Math.max(0.6, L)) : 0,
     };
   }
   /** 蹴りが高さ y(バッグの座標)に当たったとき、いちばん深くなった所の深さ [m] */
