@@ -20,13 +20,13 @@ const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3
 export class Karateka extends Boxer {
   static async load(scene) {
     const json = (n) => fetch(`./assets/${n}.json`).then((r) => { if (!r.ok) throw new Error(n); return r.json(); });
-    const [gltf, idle, jab, straight, kick, L, R, spin] = await Promise.all([
-      new GLTFLoader().loadAsync('./assets/karateka.glb'), json('fightIdleUsa'), json('leftJabInPlace1'), json('rightStraight'), json('spinRoundhouseRight'), json('leftKickReturn'), json('rightKickReturn'), json('spinHookKickRight'),
+    const [gltf, idle, jab, straight, kick, L, R, spin, jump] = await Promise.all([
+      new GLTFLoader().loadAsync('./assets/karateka.glb'), json('fightIdleUsa'), json('leftJabInPlace1'), json('rightStraight'), json('spinRoundhouseRight'), json('leftKickReturn'), json('rightKickReturn'), json('spinHookKickRight'), json('jumpBackKickRight'),
     ]);
-    return new Karateka(scene, gltf, idle, { jab, straight }, kick, { L, R }, spin);
+    return new Karateka(scene, gltf, idle, { jab, straight }, kick, { L, R }, spin, jump);
   }
 
-  constructor(scene, gltf, idle, clips, kickClip, kickReturns, spinClip) {
+  constructor(scene, gltf, idle, clips, kickClip, kickReturns, spinClip, jumpClip) {
     super(scene, idle, clips);
     const body = this.body = gltf.scene, K = this.kb = {};
     body.traverse((o) => {
@@ -52,7 +52,7 @@ export class Karateka extends Boxer {
     this.hipK = at(K.Hips); this.hipD = at(this.bones.Hips);
     this.ankK = at(K.LeftFoot).y; this.ankD = at(this.bones.LeftFoot).y;
     this.group.add(body);
-    this.kick = new KickMotion(this, kickClip, kickReturns, spinClip);
+    this.kick = new KickMotion(this, kickClip, kickReturns, spinClip, jumpClip);
     this.after = null;                                        // 予約中の技(突き → 蹴り、蹴り → 突き)
     this.bagP = null; this.bagV = new THREE.Vector3();
     this.surface = null;                                      // { p, q, R, H, sink } 今のバッグ。sink = 打った所のへこみの深さ(main.js が毎フレーム入れる)
