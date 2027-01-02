@@ -3,8 +3,7 @@
 import * as THREE from 'three';
 import RAPIER from '../hanging-sandbag-3d/vendor/rapier3d-compat.es.js';
 import { bagConfig, createSim } from './physics.js';
-import { BOXER, DODGES } from './boxer.js';
-import { Karateka } from './karateka.js';
+import { BODY, DODGES, Karateka } from './karateka.js';
 import { KICKS, HIT_STOP } from './kick.js';
 import { StickModes } from './stickModes.js';
 import { Sfx } from './sound.js';
@@ -69,11 +68,9 @@ for (const ev of ['touchend', 'pointerup', 'click', 'keydown', 'pointerdown']) w
 // 空手家(karateka.js)
 let karateka = null;
 function setupBody() {
-  karateka.keepDist = BOXER.capsuleRadius + cfg.bagRadius + BOXER.bagGap + 0.1; // 腕が長い分だけ、少し離れて立つ
-  sim.addBoxerBody(BOXER.capsuleRadius, BOXER.capsuleHalf, karateka.pos.x, karateka.pos.y);
+  karateka.keepDist = BODY.capsuleRadius + cfg.bagRadius + BODY.bagGap + 0.1; // 腕が長い分だけ、少し離れて立つ
+  sim.addBoxerBody(BODY.capsuleRadius, BODY.capsuleHalf, karateka.pos.x, karateka.pos.y);
 }
-/** ダッキング中のパンチの狙いの高さ。短いバッグでは、下端より上を狙う */
-const aimY = () => Math.max(1.15, sim.bagCenterY - cfg.bagHeight / 2 + 0.15);
 
 // 衝撃の可視化(矢印+波紋)
 const fx = [];
@@ -327,9 +324,9 @@ function showStickMode(dw) {
   else if (dw) {
     let best = null;
     for (const k in dw) if (!best || dw[k] > dw[best]) best = k;
-    txt = `${stickState.big ? '大きな' : '小さな'}回避: ${DODGES[best].label}`;
+    txt = `${stickState.big ? '大きな' : '小さな'}回避: ${DODGES[best]}`;
   }
-  if (karateka?.punch && karateka.combo >= 2) txt = `コンビネーション ${karateka.combo} 発目` + (karateka.combo >= BOXER.comboMax ? '(最大)' : '');
+  if (karateka?.punch && karateka.combo >= 2) txt = `コンビネーション ${karateka.combo} 発目` + (karateka.combo >= BODY.comboMax ? '(最大)' : '');
   if (karateka?.kick.now) txt = karateka.kick.now.spec.label;
   if (bModeEl.textContent !== txt) bModeEl.textContent = txt;
 }
@@ -483,11 +480,10 @@ function frame(now) {
     showStickMode(dw);
     const dodging = stickState.mode === 'dodge' && ctl.depth > 0;
     if (dodging && prevStickMode !== 'dodgeOn') { sfx.dodge(); prevStickMode = 'dodgeOn'; } else if (!dodging) prevStickMode = stickState.mode;
-    karateka.aimY = aimY() / karateka.scale;
     karateka.surface = { p: view.bag.position, q: view.bag.quaternion, R: cfg.bagRadius, H: cfg.bagHeight, sink: view.sink, peak: (...a) => view.peak(...a) };
     karateka.update(real, now / 1000, ctl.move, view.bag.position);
     // パンチの当たり判定: 拳がバッグに触れたら、接触点に拳の向きの撃力
-    const hit = karateka.checkHit(real, view.bag.position, view.bag.quaternion, cfg.bagRadius, cfg.bagHeight);
+    const hit = karateka.checkHit(real);
     if (hit) hitBag(hit.point, hit.dir, hit.impulse, hit.normal, hit.kind !== 'jab', hit.kind, hit.slope, hit.leg);
   }
   renderer.render(scene, camera);
