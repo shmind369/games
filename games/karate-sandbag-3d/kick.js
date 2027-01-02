@@ -12,7 +12,7 @@
 //    空中(plantEnd〜land)では軸足を留めず、着地した所でまた留める
 // 座標はモデル全体の座標系(+Z = 正面、+X = 本人の左、+Y = 上)
 import * as THREE from 'three';
-import { rotateBoneWorld, solveLegIK } from './boxer.js';
+import { rotateBoneWorld, solveLegIK } from './ik.js';
 
 /** h: 当てる高さ [m](null = 元の動きのまま)、tilt: 上体の倒し(元の動き = 1)、impulse: 撃力 [N·s] */
 const HEIGHTS = {
