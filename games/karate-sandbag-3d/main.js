@@ -214,7 +214,7 @@ document.documentElement.style.setProperty('--hold-time', HOLD_MS + 'ms');
 let tipTimer = 0, tipShown = false;
 const hideTip = () => { clearTimeout(tipTimer); $('tip').hidden = true; };
 $('tipBtn').addEventListener('click', () => { change({ len: 150 }); hideTip(); });
-const JUMP = { midL: 'jumpL', midR: 'jumpR' };   // ダッキング中は、中段の長押しが飛び後ろ蹴りになる
+const DUCK_KICKS = { highL: 'spinL', highR: 'spinR', midL: 'jumpL', midR: 'jumpR' };   // ダッキング中の長押し: 上段は後ろ回し蹴り、中段は飛び後ろ蹴り
 let ducking = false;                            // 今ダッキングの入力中か(毎フレーム更新)
 const holds = {}; // 押している途中のボタン: { t0: 押した時刻, timer, frame }
 function press(id, t0) {
@@ -227,7 +227,7 @@ function press(id, t0) {
 function endHold(id) { const h = holds[id]; if (!h) return null; clearTimeout(h.timer); if (h.frame) cancelAnimationFrame(h.frame); delete holds[id]; $(id).classList.remove('hold'); return h; }
 function kickBy(id) {
   const h = endHold(id); if (!h) return;
-  const kick = ATTACKS[id][2]; karateka?.throwKick((h.duck || ducking) && JUMP[kick] || kick);
+  const kick = ATTACKS[id][2]; karateka?.throwKick((h.duck || ducking) && DUCK_KICKS[kick] || kick);
   if (KICKS[kick].height === 'low' && setting.len < 130 && !tipShown) { tipShown = true; $('tip').hidden = false; tipTimer = setTimeout(hideTip, 7000); }
 }
 /** 離した: 実際に押していた時間で、パンチかキックかを決める */
